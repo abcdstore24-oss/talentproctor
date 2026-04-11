@@ -1,0 +1,15 @@
+Name: System Admin
+Email: admin@talentproctor.com
+Password: Admin@123
+
+Name: Recruiter
+Email: recruiter@company.com
+Password: Recruiter@123
+
+Name: Alice Candidate
+Email: candidate1@test.com
+Password: Candidate@123
+
+Name: Bob Candidate
+Email: candidate2@test.com
+Password: Candidate@123

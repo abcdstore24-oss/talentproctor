@@ -1,0 +1,107 @@
+/**
+ * Test Routes
+ * Defines routes for test management endpoints
+ */
+
+const express = require('express');
+const router = express.Router();
+
+const TestController = require('../controllers/testController');
+const QuestionController = require('../controllers/questionController');
+const { authenticate } = require('../middleware/authMiddleware');
+const { adminOrRecruiter } = require('../middleware/roleMiddleware');
+const { validate } = require('../middleware/validationMiddleware');
+const {
+  createTestValidation,
+  updateTestValidation,
+  testIdValidation,
+} = require('../validators/testValidator');
+
+// All test routes require authentication and admin/recruiter role
+router.use(authenticate, adminOrRecruiter);
+
+/**
+ * @route   GET /api/tests/stats
+ * @desc    Get test statistics
+ * @access  Admin, Recruiter
+ */
+router.get('/stats', TestController.getTestStats);
+
+/**
+ * @route   GET /api/tests
+ * @desc    Get all tests (admin: all, recruiter: own tests)
+ * @access  Admin, Recruiter
+ */
+router.get('/', TestController.getAllTests);
+
+/**
+ * @route   GET /api/tests/:id
+ * @desc    Get test by ID
+ * @access  Admin, Recruiter (own tests)
+ */
+router.get(
+  '/:id',
+  testIdValidation,
+  validate,
+  TestController.getTestById
+);
+
+/**
+ * @route   POST /api/tests
+ * @desc    Create new test
+ * @access  Admin, Recruiter
+ */
+router.post(
+  '/',
+  createTestValidation,
+  validate,
+  TestController.createTest
+);
+
+/**
+ * @route   PUT /api/tests/:id
+ * @desc    Update test
+ * @access  Admin, Recruiter (own tests)
+ */
+router.put(
+  '/:id',
+  updateTestValidation,
+  validate,
+  TestController.updateTest
+);
+
+/**
+ * @route   DELETE /api/tests/:id
+ * @desc    Delete test
+ * @access  Admin, Recruiter (own tests)
+ */
+router.delete(
+  '/:id',
+  testIdValidation,
+  validate,
+  TestController.deleteTest
+);
+
+/**
+ * @route   PATCH /api/tests/:id/publish
+ * @desc    Publish test (change status to scheduled)
+ * @access  Admin, Recruiter (own tests)
+ */
+router.patch(
+  '/:id/publish',
+  testIdValidation,
+  validate,
+  TestController.publishTest
+);
+
+/**
+ * @route   GET /api/tests/:testId/questions
+ * @desc    Get all questions for a test
+ * @access  Admin, Recruiter (own tests)
+ */
+router.get(
+  '/:testId/questions',
+  QuestionController.getQuestions
+);
+
+module.exports = router;

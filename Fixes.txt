@@ -1,0 +1,24 @@
+Show/Hide Password
+
+Test Creations errors show behind the modal (that too not specifying the errors)
+
+again when i create test it comes with the previous data
+
+Test time being changed automatically
+
+coding error shown for all test cases (show generic)
+
+hidden test cases not there
+
+dividing the questions into sections
+
+a company and then recruiter register into it 
+rather than each recruiter registering for same
+
+why can question be edited after publish
+
+what if the student is not register? (send mail and invite to register and on register link)
+
+when i open as student if i closed the exam and not submitted even, when i see dashboard it shows resume test even if the duration is over
+
+show the driver code yes or not?
