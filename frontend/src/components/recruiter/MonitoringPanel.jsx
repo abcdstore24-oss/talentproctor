@@ -19,6 +19,7 @@ const MonitoringPanel = ({ testId }) => {
   const [loading, setLoading] = useState(true);
   const [alert, setAlert] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [secondaryCameraFeeds, setSecondaryCameraFeeds] = useState({}); // assignmentId → { frame, status, candidateName }
 
   // Join test room on mount
   useEffect(() => {
@@ -60,6 +61,26 @@ const MonitoringPanel = ({ testId }) => {
   // Listen for real-time events
   useEffect(() => {
     if (!socket) return;
+
+    const handleSecondaryFrame = (data) => {
+      const { assignmentId, frame, candidateId } = data;
+      setSecondaryCameraFeeds(prev => ({
+        ...prev,
+        [assignmentId]: { ...prev[assignmentId], frame, lastUpdate: new Date() },
+      }));
+    };
+
+    const handleSecondaryStatus = (data) => {
+      const { assignmentId, candidateId, status } = data;
+      // Find candidate name from stats
+      setSecondaryCameraFeeds(prev => ({
+        ...prev,
+        [assignmentId]: { ...prev[assignmentId], status, lastUpdate: new Date() },
+      }));
+    };
+
+    on('secondary_camera_frame', handleSecondaryFrame);
+    on('secondary_camera_status', handleSecondaryStatus);
 
     const handleCandidateEvent = (data) => {
       console.log('📊 Real-time event:', data);
@@ -104,6 +125,8 @@ const MonitoringPanel = ({ testId }) => {
       off('candidate_event', handleCandidateEvent);
       off('candidate_active', handleCandidateActive);
       off('new_snapshot', handleNewSnapshot);
+      off('secondary_camera_frame', handleSecondaryFrame);
+      off('secondary_camera_status', handleSecondaryStatus);
     };
   }, [socket, on, off]);
 
@@ -368,6 +391,40 @@ const MonitoringPanel = ({ testId }) => {
           )}
         </div>
       </div>
+
+      {/* Secondary Camera Feeds */}
+      {Object.values(secondaryCameraFeeds).some(f => f.status === 'connected') && (
+        <div className="card">
+          <h3 className="text-lg font-semibold text-gray-900 mb-4">📱 Secondary Camera Feeds</h3>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {Object.entries(secondaryCameraFeeds).filter(([, f]) => f.status === 'connected').map(([assignmentId, feedData]) => (
+              <div key={assignmentId} className="border border-gray-200 rounded-lg overflow-hidden">
+                {feedData.frame ? (
+                  <img
+                    src={feedData.frame}
+                    alt={`Secondary camera ${assignmentId}`}
+                    className="w-full h-36 object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-36 bg-gray-900 flex items-center justify-center">
+                    <span className="text-gray-500 text-xs">Waiting for feed...</span>
+                  </div>
+                )}
+                <div className="p-2 bg-gray-50 flex items-center justify-between">
+                  <span className="text-xs text-gray-600">Assignment #{assignmentId}</span>
+                  <span className={`text-xs font-medium px-1.5 py-0.5 rounded-full ${
+                    feedData.status === 'connected'
+                      ? 'bg-green-100 text-green-700'
+                      : 'bg-red-100 text-red-700'
+                  }`}>
+                    {feedData.status === 'connected' ? '● Live' : '○ Off'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Statistics Table */}
       <div className="card">

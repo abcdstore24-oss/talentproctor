@@ -22,7 +22,7 @@ const ExamInterface = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
-  const { emitProctoringEvent, sendHeartbeat } = useSocket();
+  const { emitProctoringEvent, sendHeartbeat, on, off } = useSocket();
 
   // State
   const [loading, setLoading] = useState(true);
@@ -348,6 +348,33 @@ const ExamInterface = () => {
     };
   }, [test, proctoringEnabled, testId, sendHeartbeat]);
   
+
+  // 7. Secondary camera disconnect warning
+  useEffect(() => {
+    if (!test) return;
+
+    const handleSecondaryCameraStatus = (data) => {
+      if (data.status === 'disconnected') {
+        setProctoringWarning({
+          title: '📱 Second Camera Disconnected',
+          message: 'Your second camera has disconnected. Please reconnect it to avoid violations.',
+          severity: 'high',
+          count: null,
+        });
+        logProctoringEvent(
+          'suspicious_activity',
+          'Second camera disconnected during exam',
+          'high'
+        );
+      } else if (data.status === 'connected') {
+        // Clear warning if it was a disconnect warning
+        setProctoringWarning(null);
+      }
+    };
+
+    on('secondary_camera_status', handleSecondaryCameraStatus);
+    return () => off('secondary_camera_status', handleSecondaryCameraStatus);
+  }, [test, testId]);
 
   const startTimer = () => {
     if (timerIntervalRef.current) {

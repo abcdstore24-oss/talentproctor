@@ -7,6 +7,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as examApi from '../../api/examApi';
+import { useSocket } from '../../context/SocketContext';
 import Button from '../../components/common/Button';
 import Alert from '../../components/common/Alert';
 
@@ -43,8 +44,12 @@ const PreExamChecks = () => {
   const [secondCameraCheck, setSecondCameraCheck] = useState({
     verified: false,
   });
+  const [qrData, setQrData] = useState(null);       // { mobileUrl }
+  const [qrLoading, setQrLoading] = useState(false);
+  const [secondCamConnected, setSecondCamConnected] = useState(false);
+  const { socket, on, off } = useSocket();
 
-  const [currentStep, setCurrentStep] = useState(1); // 1: Instructions, 2: System, 3: Camera, 4: Location, 5: Ready
+  const [currentStep, setCurrentStep] = useState(1); // 1: Instructions, 2: System, 3: Camera, 4: Second Camera, 5: Location, 6: Ready
   const [agreedToRules, setAgreedToRules] = useState(false);
 
   useEffect(() => {
@@ -97,6 +102,26 @@ const PreExamChecks = () => {
       videoRef.current.play().catch(err => console.log(err));
     }
   }, [webcamCheck.permission]);
+
+  // Listen for secondary camera connection via socket
+  // Must be here (before any early returns) to follow Rules of Hooks
+  useEffect(() => {
+    if (!socket) return;
+    const handleSecondaryStatus = (data) => {
+      if (data.status === 'connected') {
+        setSecondCamConnected(true);
+        setSecondCameraCheck({ verified: true });
+        setAlert({ type: 'success', message: '📱 Second camera connected successfully!' });
+        examApi.verifySecondCamera(testId, true).catch(() => {});
+      } else if (data.status === 'disconnected') {
+        setSecondCamConnected(false);
+        setSecondCameraCheck({ verified: false });
+        setAlert({ type: 'error', message: '📱 Second camera disconnected.' });
+      }
+    };
+    on('secondary_camera_status', handleSecondaryStatus);
+    return () => off('secondary_camera_status', handleSecondaryStatus);
+  }, [socket]);
 
   const startWebcamCheck = async () => {
     setWebcamCheck({ ...webcamCheck, checking: true });
@@ -242,6 +267,14 @@ const PreExamChecks = () => {
       return;
     }
 
+    if (requirements.second_camera_required && !secondCameraCheck.verified) {
+      setAlert({
+        type: 'error',
+        message: 'Please connect your second camera before starting the test',
+      });
+      return;
+    }
+
     if (requirements.location_required && !locationCheck.verified) {
       setAlert({
         type: 'error',
@@ -277,7 +310,8 @@ const PreExamChecks = () => {
     if (currentStep === 1) return agreedToRules;
     if (currentStep === 2) return systemCheck.browser && systemCheck.internet;
     if (currentStep === 3) return !requirements.webcam_required || webcamCheck.verified;
-    if (currentStep === 4) return !requirements.location_required || locationCheck.verified;
+    if (currentStep === 4) return !requirements.second_camera_required || secondCameraCheck.verified;
+    if (currentStep === 5) return !requirements.location_required || locationCheck.verified;
     return true;
   };
 
@@ -318,6 +352,21 @@ const PreExamChecks = () => {
       </div>
     );
   }
+
+
+  // Generate QR code token for mobile second camera
+  const generateQR = async () => {
+    setQrLoading(true);
+    setQrData(null);
+    try {
+      const response = await examApi.getMobileCameraToken(testId);
+      setQrData(response.data);
+    } catch (error) {
+      setAlert({ type: 'error', message: 'Failed to generate QR code. Please try again.' });
+    } finally {
+      setQrLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -379,19 +428,27 @@ const PreExamChecks = () => {
               <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 4 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
                 4
               </div>
-              <span className="ml-2 text-sm font-medium">Location</span>
+              <span className="ml-2 text-sm font-medium">2nd Cam</span>
             </div>
 
             <div className="flex-1 h-1 mx-4 bg-gray-300">
-              <div
-                className="h-full bg-primary-600 transition-all"
-                style={{ width: currentStep > 4 ? '100%' : '0%' }}
-              />
+              <div className="h-full bg-primary-600 transition-all" style={{ width: currentStep > 4 ? '100%' : '0%' }} />
             </div>
 
             <div className={`flex items-center ${currentStep >= 5 ? 'text-primary-600' : 'text-gray-400'}`}>
               <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 5 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
                 5
+              </div>
+              <span className="ml-2 text-sm font-medium">Location</span>
+            </div>
+
+            <div className="flex-1 h-1 mx-4 bg-gray-300">
+              <div className="h-full bg-primary-600 transition-all" style={{ width: currentStep > 5 ? '100%' : '0%' }} />
+            </div>
+
+            <div className={`flex items-center ${currentStep >= 6 ? 'text-primary-600' : 'text-gray-400'}`}>
+              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 6 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
+                6
               </div>
               <span className="ml-2 text-sm font-medium">Ready</span>
             </div>
@@ -647,8 +704,110 @@ const PreExamChecks = () => {
           </div>
         )}
 
-        {/* Step 4: Location Check */}
+        {/* Step 4: Second Camera */}
         {currentStep === 4 && (
+          <div className="card max-w-3xl mx-auto">
+            <h2 className="text-2xl font-bold text-gray-900 mb-6">
+              Second Camera Setup
+              {!requirements.second_camera_required && (
+                <span className="ml-2 text-sm font-normal text-gray-500">(Optional)</span>
+              )}
+            </h2>
+
+            {requirements.second_camera_required ? (
+              <div className="space-y-6">
+                {/* Instructions */}
+                <div className="bg-blue-50 border-l-4 border-blue-500 p-4 rounded">
+                  <p className="text-sm text-blue-800 font-medium mb-1">How to connect your mobile phone:</p>
+                  <ol className="text-sm text-blue-700 space-y-1 list-decimal ml-4">
+                    <li>Click "Generate QR Code" below</li>
+                    <li>Scan the QR code with your phone camera</li>
+                    <li>Allow camera permission on your phone browser</li>
+                    <li>Keep the phone page open during the exam</li>
+                  </ol>
+                </div>
+
+                {/* QR Code section */}
+                <div className="text-center">
+                  {!qrData && (
+                    <button
+                      type="button"
+                      onClick={generateQR}
+                      disabled={qrLoading}
+                      className="px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 font-medium"
+                    >
+                      {qrLoading ? 'Generating...' : '📱 Generate QR Code'}
+                    </button>
+                  )}
+
+                  {qrData && (
+                    <div className="space-y-4">
+                      <div className="inline-block p-4 bg-white border-2 border-gray-200 rounded-xl shadow">
+                        <img
+                          src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrData.mobileUrl)}`}
+                          alt="QR Code for second camera"
+                          className="w-48 h-48"
+                        />
+                      </div>
+
+                      <p className="text-xs text-gray-500 break-all max-w-xs mx-auto">
+                        {qrData.mobileUrl}
+                      </p>
+
+                      {/* Connection status */}
+                      {secondCamConnected ? (
+                        <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                          <p className="text-green-800 font-medium">✅ Second camera connected!</p>
+                          <p className="text-green-600 text-sm mt-1">Your phone is streaming. Keep the phone page open.</p>
+                        </div>
+                      ) : (
+                        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+                          <p className="text-yellow-800 font-medium">⏳ Waiting for phone to connect...</p>
+                          <p className="text-yellow-600 text-sm mt-1">Scan the QR code with your phone camera app.</p>
+                        </div>
+                      )}
+
+                      {/* Regenerate */}
+                      <button
+                        type="button"
+                        onClick={generateQR}
+                        disabled={qrLoading}
+                        className="text-sm text-primary-600 hover:underline"
+                      >
+                        🔄 Regenerate QR Code
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8">
+                <p className="text-gray-600">Second camera is not required for this test.</p>
+              </div>
+            )}
+
+            <div className="flex justify-between mt-8">
+              <button
+                type="button"
+                onClick={prevStep}
+                className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={nextStep}
+                disabled={requirements.second_camera_required && !secondCameraCheck.verified}
+                className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Continue to Location Check
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 5: Location Check */}
+        {currentStep === 5 && (
           <div className="card max-w-3xl mx-auto">
             <h2 className="text-2xl font-bold text-gray-900 mb-6">
               Location Verification
@@ -742,8 +901,8 @@ const PreExamChecks = () => {
           </div>
         )}
 
-        {/* Step 5: Ready to Start */}
-        {currentStep === 5 && (
+        {/* Step 6: Ready to Start */}
+        {currentStep === 6 && (
           <div className="card max-w-3xl mx-auto">
             <h2 className="text-2xl font-bold text-gray-900 mb-6 text-center">
               All Set! Ready to Start
@@ -756,6 +915,7 @@ const PreExamChecks = () => {
                   <li>✓ Test instructions read and agreed</li>
                   <li>✓ System compatibility verified</li>
                   {requirements.webcam_required && <li>✓ Webcam verified</li>}
+                  {requirements.second_camera_required && <li>✓ Second camera connected</li>}
                   {requirements.location_required && <li>✓ Location verified</li>}
                 </ul>
               </div>

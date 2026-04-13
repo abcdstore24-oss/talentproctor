@@ -617,6 +617,16 @@ const RecruiterDashboard = () => {
             <label className="flex items-center space-x-2">
               <input
                 type="checkbox"
+                checked={formData.enable_second_camera}
+                onChange={(e) => setFormData({ ...formData, enable_second_camera: e.target.checked })}
+                className="rounded border-gray-300"
+              />
+              <span className="text-sm text-gray-700">Enable Second Camera (Mobile)</span>
+            </label>
+
+            <label className="flex items-center space-x-2">
+              <input
+                type="checkbox"
                 checked={formData.enable_tab_switch_detection}
                 onChange={(e) => setFormData({ ...formData, enable_tab_switch_detection: e.target.checked })}
                 className="rounded border-gray-300"

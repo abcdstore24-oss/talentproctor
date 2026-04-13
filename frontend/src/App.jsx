@@ -25,6 +25,7 @@ import PreExamChecks from './pages/candidate/PreExamChecks';
 import ExamInterface from './pages/candidate/ExamInterface'; 
 
 import CandidateResults from './pages/candidate/CandidateResults';
+import MobileCameraPage from './pages/candidate/MobileCameraPage';
 import ReportsPage from './pages/recruiter/ReportsPage';
 import CandidateReport from './pages/recruiter/CandidateReport';
 
@@ -67,8 +68,8 @@ function App() {
               }
             />
 
-            <Route path="/recruiter/reports/candidate/:assignmentId" element={<CandidateReport />} />
             <Route path="/recruiter/reports/:testId" element={<ReportsPage />} />
+            <Route path="/recruiter/reports/candidate/:assignmentId" element={<CandidateReport />} />
 
             {/* Protected Routes - Candidate */}
             <Route
@@ -109,6 +110,9 @@ function App() {
 
             <Route path="/candidate/results/:assignmentId" element={<CandidateResults />} />
 
+
+            {/* Mobile Camera Page — public, no auth, opened via QR code on phone */}
+            <Route path="/mobile-camera" element={<MobileCameraPage />} />
 
             {/* Default Route */}
             <Route path="/" element={<Navigate to="/login" replace />} />

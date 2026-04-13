@@ -18,18 +18,20 @@ export const useSocket = () => {
 };
 
 export const SocketProvider = ({ children }) => {
-  const { token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const [socket, setSocket] = useState(null);
   const [connected, setConnected] = useState(false);
   const socketRef = useRef(null);
 
   useEffect(() => {
+    // Read token directly from localStorage — AuthContext does not expose token in its value
+    const token = localStorage.getItem('accessToken');
     if (!token) return;
 
     // Initialize socket connection
-    const newSocket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
+    const newSocket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000', {
       auth: {
-        token: token,
+        token: token,  // JWT sent to backend middleware for authentication
       },
       transports: ['websocket', 'polling'],
     });
@@ -57,7 +59,7 @@ export const SocketProvider = ({ children }) => {
     return () => {
       newSocket.close();
     };
-  }, [token]);
+  }, [isAuthenticated]);
 
   /**
    * Join test room (for recruiters)

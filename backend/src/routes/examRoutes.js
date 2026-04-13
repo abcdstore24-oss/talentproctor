@@ -71,4 +71,11 @@ router.post('/save-answer', ExamController.saveAnswer);
  */
 router.post('/submit', ExamController.submitTest);
 
+/**
+ * @route   GET /api/exam/mobile-camera-token/:testId
+ * @desc    Generate QR token for mobile second camera
+ * @access  Candidate only
+ */
+router.get('/mobile-camera-token/:testId', ExamController.generateMobileCameraToken);
+
 module.exports = router;

@@ -109,6 +109,14 @@ export const gradeCode = async (questionId, code, language, testId) => {
   return response.data;
 };
 
+/**
+ * Get mobile camera QR token for second camera setup
+ */
+export const getMobileCameraToken = async (testId) => {
+  const response = await axios.get(`/exam/mobile-camera-token/${testId}`);
+  return response.data;
+};
+
 export default {
   verifyRequirements,
   verifyWebcam,
@@ -120,4 +128,5 @@ export default {
   submitTest,
   runCode,
   gradeCode,
+  getMobileCameraToken,
 };

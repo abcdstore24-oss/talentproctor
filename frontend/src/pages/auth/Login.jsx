@@ -139,7 +139,7 @@ const Login = () => {
 
               <Input
                 label="Password"
-                type="password"
+                type="text"
                 name="password"
                 value={formData.password}
                 onChange={handleChange}

@@ -7,6 +7,7 @@ const TestCandidate = require('../models/TestCandidate');
 const Test = require('../models/Test');
 const Question = require('../models/Question');
 const Answer = require('../models/Answer');
+const { createToken } = require('../services/mobileCameraTokens');
 
 class ExamController {
   /**
@@ -461,6 +462,16 @@ class ExamController {
       // Update score
       await TestCandidate.updateScore(testId, candidateId, totalScore, totalMarks || 1);
 
+      // Notify mobile camera to stop streaming — emit to both:
+      // 1. user_${candidateId} — candidate's authenticated socket
+      // 2. mobile_${assignmentId} — the mobile cam socket (unauthenticated, only in this room)
+      const io = req.app.get('io');
+      if (io) {
+        const payload = { message: 'Exam submitted. Secondary camera session ended.' };
+        io.to(`user_${candidateId}`).emit('exam_ended', payload);
+        io.to(`mobile_${assignment.assignment_id}`).emit('exam_ended', payload);
+      }
+
       res.status(200).json({
         success: true,
         message: 'Test submitted successfully',
@@ -478,6 +489,37 @@ class ExamController {
       });
     }
   }
+
+  /**
+   * Generate a short-lived QR token for mobile second camera
+   * GET /api/exam/mobile-camera-token/:testId
+   */
+  static async generateMobileCameraToken(req, res) {
+    try {
+      const { testId } = req.params;
+      const candidateId = req.userId;
+
+      const assignment = await TestCandidate.getAssignment(testId, candidateId);
+      if (!assignment) {
+        return res.status(403).json({ success: false, message: 'You are not assigned to this test' });
+      }
+
+      const token = createToken(assignment.assignment_id, testId, candidateId);
+
+      // Build the mobile camera URL using the frontend base URL
+      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+      const mobileUrl = `${frontendUrl}/mobile-camera?token=${token}`;
+
+      res.json({
+        success: true,
+        data: { token, mobileUrl },
+      });
+    } catch (error) {
+      console.error('Generate mobile camera token error:', error.message);
+      res.status(500).json({ success: false, message: 'Failed to generate token' });
+    }
+  }
+
 }
 
 /**
