@@ -1,175 +1,90 @@
 import { useEffect, useRef, useState } from 'react';
-import * as monitoringApi from '../../api/monitoringApi';
-import { useSocket } from '../../context/SocketContext';
 
-const WebcamCapture = ({ testId, captureInterval = 30000, enabled = true, onReady }) => {
+const WebcamPreview = ({ enabled = true, stopRef }) => {
   const videoRef = useRef(null);
-  const canvasRef = useRef(null);
   const streamRef = useRef(null);
-  const intervalRef = useRef(null);
-  const { notifySnapshotCaptured } = useSocket();
-
-  const [capturing, setCapturing] = useState(false);
-  const [streamReady, setStreamReady] = useState(false);
+  const [isActive, setIsActive] = useState(false);
   const [error, setError] = useState(null);
 
-  // ✅ FIX: Dedicated stop helper (mirrors WebcamPreview)
+  // ✅ FIX: Dedicated cleanup helper
   const stopStream = () => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
-    // ✅ KEY FIX: Clear srcObject so browser releases camera indicator
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setStreamReady(false);
-    setCapturing(false);
+    setIsActive(false);
   };
 
-  // Initialize webcam
+  // Expose stopStream via ref for instant camera shutdown
+  useEffect(() => {
+    if (stopRef) stopRef.current = stopStream;
+  });
+
   useEffect(() => {
     if (!enabled) {
-      stopStream(); // ✅ FIX: Explicitly stop when disabled
+      stopStream();
       return;
     }
-
-    let aborted = false; // ✅ FIX: Guard against async race on fast unmount
 
     const initializeWebcam = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 } },
+          video: { width: { ideal: 240 }, height: { ideal: 180 } },
           audio: false,
         });
-
-        // ✅ FIX: If cleanup ran while getUserMedia was pending, stop immediately
-        if (aborted) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
 
         streamRef.current = stream;
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-
           videoRef.current.onloadedmetadata = () => {
-            if (aborted) return;
-            videoRef.current.play().then(() => {
-              if (aborted) return;
-              console.log('✅ Webcam stream ready');
-              setStreamReady(true);
-              setCapturing(true);
-              setError(null);
-              if (onReady) onReady();
-            }).catch(err => {
-              console.error('Play error:', err);
-              setError('Failed to play video stream');
-            });
+            videoRef.current.play();
+            setIsActive(true);
+            setError(null);
           };
         }
       } catch (err) {
-        console.error('Webcam access error:', err);
-        setError('Failed to access webcam');
-        setCapturing(false);
+        console.error('Webcam preview error:', err);
+        setError('Webcam denied');
+        setIsActive(false);
       }
     };
 
     initializeWebcam();
 
-    return () => {
-      aborted = true; // ✅ FIX: Cancel any in-flight async work
-      stopStream();
-    };
-  }, [enabled, onReady]);
-
-  // Set up periodic capture
-  useEffect(() => {
-    if (!capturing || !enabled || !streamReady) return;
-
-    const initialTimeout = setTimeout(() => {
-      captureSnapshot();
-    }, 5000);
-
-    intervalRef.current = setInterval(captureSnapshot, captureInterval);
-
-    return () => {
-      clearTimeout(initialTimeout);
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-  }, [capturing, enabled, captureInterval, testId, streamReady]);
-
-  // ✅ FIX: Guaranteed unmount cleanup
-  useEffect(() => {
+    // ✅ FIX: Always stop stream on unmount or when enabled changes
     return () => stopStream();
-  }, []);
+  }, [enabled]);
 
-  const captureSnapshot = async () => {
-    if (!videoRef.current || !canvasRef.current || !capturing || !streamReady) {
-      console.warn('⚠️ Webcam not ready for snapshot');
-      return;
-    }
-
-    if (videoRef.current.paused || videoRef.current.readyState < 2) {
-      console.warn('⚠️ Video not playing yet');
-      return;
-    }
-
-    try {
-      const canvas = canvasRef.current;
-      const video = videoRef.current;
-
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-
-      if (canvas.width === 0 || canvas.height === 0) {
-        console.error('❌ Invalid video dimensions');
-        return;
-      }
-
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      canvas.toBlob(async (blob) => {
-        if (!blob) {
-          console.error('❌ Failed to create blob');
-          return;
-        }
-        try {
-          const response = await monitoringApi.uploadSnapshot(blob, testId);
-          if (response.success) {
-            console.log('✅ Snapshot captured:', response.data.snapshotUrl);
-            notifySnapshotCaptured(testId, response.data.snapshotUrl);
-          }
-        } catch (error) {
-          console.error('Snapshot upload error:', error);
-        }
-      }, 'image/jpeg', 0.9);
-    } catch (error) {
-      console.error('Snapshot capture error:', error);
-    }
-  };
+  if (!enabled) return null;
 
   return (
-    <div style={{ display: 'none' }}>
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted
-        style={{ width: '640px', height: '480px' }}
-      />
-      <canvas ref={canvasRef} />
+    <div className="hidden md:block fixed bottom-4 right-4 z-30 w-40 h-32 bg-gray-900 rounded-lg shadow-2xl border-2 border-green-500 overflow-hidden">
+      <div className="absolute top-0 left-0 right-0 bg-black bg-opacity-70 text-white px-2 py-1 flex items-center justify-between z-10">
+        <span className="text-xs font-semibold flex items-center">
+          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${isActive ? 'bg-green-400 animate-pulse' : 'bg-red-400'}`}></span>
+          Webcam
+        </span>
+      </div>
+
+      {error ? (
+        <div className="flex items-center justify-center h-full text-center px-2">
+          <p className="text-xs text-red-400">❌ {error}</p>
+        </div>
+      ) : (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-cover"
+        />
+      )}
     </div>
   );
 };
 
-export default WebcamCapture;
+export default WebcamPreview;

@@ -35,6 +35,7 @@ const ExamInterface = () => {
   const [timeRemaining, setTimeRemaining] = useState(0);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [autoSubmitting, setAutoSubmitting] = useState(false);
   const [autoSaving, setAutoSaving] = useState(false);
   const [assignment, setAssignment] = useState(null);
   const [proctoringEnabled, setProctoringEnabled] = useState(true);
@@ -48,9 +49,12 @@ const ExamInterface = () => {
   const [webcamActive, setWebcamActive] = useState(false);
   const [executionResults, setExecutionResults] = useState({}); // keyed by questionId
   const [runningCode, setRunningCode] = useState(false);
+  const [timeExpired, setTimeExpired] = useState(false);
 
   const autoSaveTimeoutRef = useRef(null);
   const timerIntervalRef = useRef(null);
+  const webcamStopRef = useRef(null);        // direct handle to stop WebcamCapture instantly
+  const webcamPreviewStopRef = useRef(null); // direct handle to stop WebcamPreview instantly
 
   // Load exam data
   useEffect(() => {
@@ -431,6 +435,7 @@ const ExamInterface = () => {
   };
 
   const saveAnswerToBackend = async (questionId, answerData) => {
+    if (timeExpired) return; // don't save after time is up
     try {
       setAutoSaving(true);
 
@@ -525,14 +530,20 @@ const ExamInterface = () => {
   };
 
   const handleAutoSubmit = async () => {
-    setAlert({
-      type: 'warning',
-      message: 'Time is up! Auto-submitting your test...',
-    });
+    // Stop BOTH camera streams instantly — no waiting for React re-render
+    if (webcamStopRef.current) webcamStopRef.current();
+    if (webcamPreviewStopRef.current) webcamPreviewStopRef.current();
+    setTimeExpired(true);
+    setProctoringEnabled(false);
+    setWebcamActive(false);
+    setAutoSubmitting(true); // show overlay modal
     await handleSubmitTest();
   };
 
   const handleSubmitTest = async () => {
+    // Stop BOTH camera streams instantly — no waiting for React re-render
+    if (webcamStopRef.current) webcamStopRef.current();
+    if (webcamPreviewStopRef.current) webcamPreviewStopRef.current();
     setProctoringEnabled(false);
     setWebcamActive(false);
     try {
@@ -547,15 +558,21 @@ const ExamInterface = () => {
       }
 
       const response = await examApi.submitTest(testId);
+      const { show_results_immediately, assignment_id } = response.data;
 
-      setAlert({
-        type: 'success',
-        message: 'Test submitted successfully!',
-      });
+      const successMsg = show_results_immediately
+        ? 'Test submitted! Redirecting to your results...'
+        : 'Test submitted! Results will be available once released by the recruiter.';
+
+      setAlert({ type: 'success', message: successMsg });
 
       setTimeout(() => {
-        navigate(`/candidate/results/${assignment.assignment_id}`);
-      }, 2000);
+        if (show_results_immediately) {
+          navigate(`/candidate/results/${assignment_id || assignment.assignment_id}`);
+        } else {
+          navigate('/candidate/dashboard');
+        }
+      }, 3000);
     } catch (error) {
       console.error('Submit test error:', error);
       setAlert({
@@ -1000,6 +1017,20 @@ const ExamInterface = () => {
         </div>
       </div>
 
+      {/* Auto-Submit Overlay — shown when timer runs out */}
+      {autoSubmitting && (
+        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
+          <div className="bg-white rounded-2xl p-8 max-w-sm w-full mx-4 text-center shadow-2xl">
+            <div className="text-5xl mb-4">⏰</div>
+            <h3 className="text-xl font-bold text-gray-900 mb-2">Time's Up!</h3>
+            <p className="text-gray-600 mb-6">Your test is being submitted automatically. Please wait...</p>
+            <div className="flex justify-center">
+              <div className="animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full" />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Submit Modal */}
       {showSubmitModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -1047,7 +1078,7 @@ const ExamInterface = () => {
  
       {/* Webcam Preview */}
       {test?.enable_webcam && proctoringEnabled && (
-        <WebcamPreview enabled={proctoringEnabled} />
+        <WebcamPreview enabled={proctoringEnabled} stopRef={webcamPreviewStopRef} />
       )}
  
       {/* Webcam Capture (existing) */}
@@ -1057,6 +1088,7 @@ const ExamInterface = () => {
           captureInterval={30000}
           enabled={proctoringEnabled}
           onReady={handleWebcamReady}
+          stopRef={webcamStopRef}
         />
       )}
     </div>

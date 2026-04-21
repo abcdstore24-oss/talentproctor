@@ -68,8 +68,22 @@ function App() {
               }
             />
 
-            <Route path="/recruiter/reports/:testId" element={<ReportsPage />} />
-            <Route path="/recruiter/reports/candidate/:assignmentId" element={<CandidateReport />} />
+            <Route
+              path="/recruiter/reports/:testId"
+              element={
+                <ProtectedRoute allowedRoles={['recruiter', 'admin']}>
+                  <ReportsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/recruiter/reports/candidate/:assignmentId"
+              element={
+                <ProtectedRoute allowedRoles={['recruiter', 'admin']}>
+                  <CandidateReport />
+                </ProtectedRoute>
+              }
+            />
 
             {/* Protected Routes - Candidate */}
             <Route
@@ -108,7 +122,14 @@ function App() {
               }
             />
 
-            <Route path="/candidate/results/:assignmentId" element={<CandidateResults />} />
+            <Route
+              path="/candidate/results/:assignmentId"
+              element={
+                <ProtectedRoute allowedRoles={['candidate']}>
+                  <CandidateResults />
+                </ProtectedRoute>
+              }
+            />
 
 
             {/* Mobile Camera Page — public, no auth, opened via QR code on phone */}
@@ -116,6 +137,7 @@ function App() {
 
             {/* Default Route */}
             <Route path="/" element={<Navigate to="/login" replace />} />
+            <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
         </BrowserRouter>
       </SocketProvider> 

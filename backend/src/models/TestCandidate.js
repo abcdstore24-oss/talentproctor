@@ -68,7 +68,8 @@ class TestCandidate {
 
   /**
    * ✅ CORRECTLY FIXED: Get all tests assigned to a candidate
-   * Shows tests that are 'scheduled' or 'active' (NOT draft, completed, or cancelled)
+   * Shows all tests: scheduled, active, AND completed (so candidate can view results)
+   * Excludes draft and cancelled tests only
    */
   static async getTestsByCandidate(candidateId) {
     const sql = `
@@ -81,13 +82,15 @@ class TestCandidate {
         t.start_time,
         t.end_time,
         t.status as test_status,
+        t.show_results_immediately,
+        t.passing_percentage,
         u.full_name as recruiter_name,
         u.organization as recruiter_organization
       FROM test_candidates tc
       JOIN tests t ON tc.test_id = t.test_id
       JOIN users u ON t.recruiter_id = u.user_id
       WHERE tc.candidate_id = ?
-        AND t.status IN ('scheduled', 'active')
+        AND t.status IN ('scheduled', 'active', 'completed')
       ORDER BY t.start_time DESC
     `;
     return await query(sql, [candidateId]);

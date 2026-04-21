@@ -80,7 +80,6 @@ class Question {
       ORDER BY question_number ASC
     `;
     const questions = await query(sql, [testId]);
-    console.log(questions)
     return questions.map(q => this.parseQuestion(q));
   }
 

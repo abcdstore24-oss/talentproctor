@@ -8,6 +8,7 @@ const Test = require('../models/Test');
 const Question = require('../models/Question');
 const Answer = require('../models/Answer');
 const { createToken } = require('../services/mobileCameraTokens');
+const { runAgainstTestCases } = require('../services/codeExecutor');
 
 class ExamController {
   /**
@@ -48,6 +49,19 @@ class ExamController {
         });
       }
 
+      // Check candidate's personal time limit if they already started
+      if (assignment.started_at) {
+        const personalDeadline = new Date(
+          new Date(assignment.started_at).getTime() + test.duration_minutes * 60 * 1000
+        );
+        if (new Date() >= personalDeadline) {
+          return res.status(400).json({
+            success: false,
+            message: 'Your allotted time for this test has expired.',
+          });
+        }
+      }
+
       const now = new Date();
       const startTime = new Date(test.start_time);
       const endTime = new Date(test.end_time);
@@ -60,10 +74,12 @@ class ExamController {
         });
       }
 
-      if (now > endTime) {
+      // Always check end_time directly — never rely on status alone
+      // MySQL event updates status every 60s, but end_time is always accurate
+      if (now >= endTime) {
         return res.status(400).json({
           success: false,
-          message: 'Test has ended',
+          message: 'This test has ended',
         });
       }
 
@@ -216,10 +232,29 @@ class ExamController {
         });
       }
 
-      if (!['scheduled', 'active'].includes(test.status)) {
+      // Check test is published
+      if (!['scheduled', 'active', 'completed'].includes(test.status) && test.status === 'draft') {
         return res.status(400).json({
           success: false,
           message: 'This test is not published yet',
+        });
+      }
+
+      // Always check end_time directly — status may lag up to 60s behind MySQL event
+      const now = new Date();
+      if (now >= new Date(test.end_time)) {
+        return res.status(400).json({
+          success: false,
+          message: 'This test has ended. You can no longer start or resume it.',
+        });
+      }
+
+      // Also check start_time
+      if (now < new Date(test.start_time)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Test has not started yet.',
+          startTime: test.start_time,
         });
       }
 
@@ -236,6 +271,20 @@ class ExamController {
           success: false,
           message: 'You have already submitted this test',
         });
+      }
+
+      // Check candidate's personal time limit
+      // started_at + duration_minutes = this candidate's deadline (not test.end_time)
+      if (assignment.started_at) {
+        const personalDeadline = new Date(
+          new Date(assignment.started_at).getTime() + test.duration_minutes * 60 * 1000
+        );
+        if (new Date() >= personalDeadline) {
+          return res.status(400).json({
+            success: false,
+            message: 'Your allotted time for this test has expired. The test has been auto-submitted.',
+          });
+        }
       }
 
       if (test.enable_webcam && !assignment.webcam_verified) {
@@ -371,6 +420,15 @@ class ExamController {
         });
       }
 
+      // Reject answers after end_time (handles clock drift / late saves)
+      const test = await Test.getById(testId);
+      if (test && new Date() >= new Date(test.end_time)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Test time has expired. No further answers accepted.',
+        });
+      }
+
       // Save answer
       await Answer.saveAnswer({
         assignment_id: assignment.assignment_id,
@@ -437,19 +495,54 @@ class ExamController {
 
       for (const answer of answers) {
         const question = questions.find(q => q.question_id === answer.question_id);
-        
-        if (question && question.question_type === 'mcq') {
+        if (!question) continue;
+
+        if (question.question_type === 'mcq') {
           // Auto-evaluate MCQ
           const isCorrect = await Answer.evaluateMCQAnswer(
             answer.answer_id,
             question.correct_option
           );
-          
           if (isCorrect) {
             totalScore += question.marks;
           }
+
+        } else if (question.question_type === 'coding') {
+          // Auto-evaluate coding via Docker executor
+          // Skip if candidate didn't write any code or didn't select a language
+          if (!answer.code_answer || !answer.selected_language) continue;
+
+          // Skip if no test cases defined for this question
+          const testCases = question.test_cases;
+          if (!testCases || testCases.length === 0) continue;
+
+          try {
+            // Get driver code for the selected language (may be empty string — that's fine)
+            const driverCode = question.initial_codes?.[`_driver_${answer.selected_language.toLowerCase()}`] || '';
+
+            const result = await runAgainstTestCases(
+              answer.selected_language,
+              answer.code_answer,
+              driverCode,
+              testCases
+            );
+
+            // Full marks if all test cases pass, proportional partial marks otherwise
+            const marksObtained = result.allPassed
+              ? question.marks
+              : Math.floor((result.passedCount / result.totalCount) * question.marks);
+
+            // Save coding result to answers table
+            await Answer.updateCodingMarks(answer.answer_id, marksObtained);
+
+            totalScore += marksObtained;
+
+          } catch (err) {
+            // Don't fail the entire submission if Docker errors on one question
+            // Just log it — candidate keeps 0 marks for that question
+            console.error(`Coding eval failed for answer ${answer.answer_id}:`, err.message);
+          }
         }
-        // Coding questions will be evaluated manually later
       }
 
       // Get test total marks
@@ -479,6 +572,8 @@ class ExamController {
           score: totalScore,
           total_marks: totalMarks,
           percentage,
+          assignment_id: assignment.assignment_id,
+          show_results_immediately: test.show_results_immediately ?? false,
         },
       });
     } catch (error) {

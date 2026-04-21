@@ -267,5 +267,34 @@ WHERE u.role = 'candidate'
 GROUP BY u.user_id, u.full_name, u.email;
 
 -- =====================================================
+-- EVENT SCHEDULER
+-- =====================================================
+
+-- Enable MySQL Event Scheduler
+SET GLOBAL event_scheduler = ON;
+
+-- Auto-update test status every minute based on start_time and end_time
+DROP EVENT IF EXISTS evt_update_test_status;
+
+CREATE EVENT evt_update_test_status
+ON SCHEDULE EVERY 1 MINUTE
+STARTS CURRENT_TIMESTAMP
+DO
+BEGIN
+    -- scheduled → active: start time reached but not yet ended
+    UPDATE tests
+    SET status = 'active'
+    WHERE status = 'scheduled'
+      AND start_time <= NOW()
+      AND end_time   >  NOW();
+
+    -- scheduled/active → completed: end time has passed
+    UPDATE tests
+    SET status = 'completed'
+    WHERE status IN ('scheduled', 'active')
+      AND end_time <= NOW();
+END;
+
+-- =====================================================
 -- END OF SCHEMA
 -- =====================================================

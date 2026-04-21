@@ -54,6 +54,7 @@ const RecruiterDashboard = () => {
     allowed_radius: 500,
     enable_tab_switch_detection: true,
     max_tab_switches: 3,
+    show_results_immediately: false,
   });
   const [fetchingLocation, setFetchingLocation] = useState(false);
 
@@ -244,6 +245,18 @@ const RecruiterDashboard = () => {
   };
 
 
+  // Release results — flips show_results_immediately to true for a completed test
+  const handleReleaseResults = async (testId) => {
+    if (!window.confirm('Release results? Candidates will immediately be able to see their scores.')) return;
+    try {
+      await testApi.updateTest(testId, { show_results_immediately: true });
+      setAlert({ type: 'success', message: 'Results released! Candidates can now view their scores.' });
+      loadData();
+    } catch (error) {
+      setAlert({ type: 'error', message: 'Failed to release results' });
+    }
+  };
+
   const openEditModal = (test) => {
     setSelectedTest(test);
     setFormData({
@@ -259,6 +272,7 @@ const RecruiterDashboard = () => {
       allowed_radius: test.allowed_radius || 500,
       enable_tab_switch_detection: test.enable_tab_switch_detection,
       max_tab_switches: test.max_tab_switches,
+      show_results_immediately: test.show_results_immediately ?? false,
     });
     setShowEditModal(true);
   };
@@ -287,6 +301,7 @@ const RecruiterDashboard = () => {
       allowed_radius: 500,
       enable_tab_switch_detection: true,
       max_tab_switches: 3,
+      show_results_immediately: false,
     });
   };
 
@@ -541,6 +556,15 @@ const RecruiterDashboard = () => {
                           Publish
                         </button>
                       )}
+                      {test.status === 'completed' && !test.show_results_immediately && (
+                        <button
+                          onClick={() => handleReleaseResults(test.test_id)}
+                          className="text-green-600 hover:text-green-900 font-medium"
+                          title="Release results to candidates"
+                        >
+                          🔓 Release Results
+                        </button>
+                      )}
                       <button
                         onClick={() => openDeleteModal(test)}
                         className="text-red-600 hover:text-red-900"
@@ -703,6 +727,27 @@ const RecruiterDashboard = () => {
                 </div>
               </div>
             )}
+
+
+            {/* Results visibility */}
+            <div className="mt-2 p-3 bg-green-50 border border-green-200 rounded-lg">
+              <label className="flex items-center space-x-2">
+                <input
+                  type="checkbox"
+                  checked={formData.show_results_immediately}
+                  onChange={(e) => setFormData({ ...formData, show_results_immediately: e.target.checked })}
+                  className="rounded border-gray-300"
+                />
+                <div>
+                  <span className="text-sm font-medium text-green-800">Show Results Immediately</span>
+                  <p className="text-xs text-green-600 mt-0.5">
+                    {formData.show_results_immediately
+                      ? 'Candidates will see their score right after submitting'
+                      : 'Results will be hidden until you manually release them'}
+                  </p>
+                </div>
+              </label>
+            </div>
           </div>
 
           <div className="flex space-x-3">

@@ -24,3 +24,5 @@ what if the student is not register? (send mail and invite to register and on re
 when i open as student if i closed the exam and not submitted even, when i see dashboard it shows resume test even if the duration is over
 
 show the driver code yes or not?
+
+company -> recruiters -> no two recruiters can edit same test

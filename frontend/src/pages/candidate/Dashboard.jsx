@@ -62,10 +62,21 @@ const CandidateDashboard = () => {
     const endTime = new Date(test.end_time);
 
     if (test.submitted_at) return 'completed';
-    if (test.started_at && !test.submitted_at) return 'in-progress';
+
+    // Check candidate's personal time limit:
+    // If they started but their duration has passed → time expired
+    if (test.started_at && !test.submitted_at) {
+      const personalDeadline = new Date(
+        new Date(test.started_at).getTime() + test.duration_minutes * 60 * 1000
+      );
+      if (now >= personalDeadline) return 'time-up';
+      return 'in-progress';
+    }
+
+    // Test window checks
+    if (now > endTime) return 'expired';
     if (now < startTime) return 'upcoming';
     if (now >= startTime && now <= endTime) return 'active';
-    if (now > endTime) return 'expired';
     return 'unknown';
   };
 
@@ -73,6 +84,7 @@ const CandidateDashboard = () => {
     const badges = {
       completed: 'badge-success',
       'in-progress': 'badge-info',
+      'time-up': 'badge-danger',
       upcoming: 'badge-warning',
       active: 'badge-secondary',
       expired: 'badge-danger',
@@ -94,7 +106,7 @@ const CandidateDashboard = () => {
     if (filter === 'pending') return test.invitation_status === 'pending';
     if (filter === 'accepted') return test.invitation_status === 'accepted';
     if (filter === 'upcoming') return getTestStatus(test) === 'upcoming';
-    if (filter === 'completed') return getTestStatus(test) === 'completed';
+    if (filter === 'completed') return ['completed', 'time-up'].includes(getTestStatus(test));
     return true;
   });
 
@@ -293,10 +305,25 @@ const CandidateDashboard = () => {
 
                         {test.submitted_at && (
                           <div className="mt-3 p-3 bg-green-50 rounded">
-                            <p className="text-sm text-green-800">
-                              <strong>Completed!</strong> Score: {parseFloat(test.percentage || 0).toFixed(1)}%
-                              {' • '}
-                              Status: {test.result_status === 'pass' ? '✅ Pass' : '❌ Fail'}
+                            {test.show_results_immediately ? (
+                              <p className="text-sm text-green-800">
+                                <strong>Completed!</strong> Score: {parseFloat(test.percentage || 0).toFixed(1)}%
+                                {' • '}
+                                Status: {test.result_status === 'pass' ? '✅ Pass' : '❌ Fail'}
+                              </p>
+                            ) : (
+                              <p className="text-sm text-yellow-800">
+                                <strong>Submitted!</strong> Results will be released by the recruiter.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Time up but not yet auto-submitted by server */}
+                        {!test.submitted_at && status === 'time-up' && (
+                          <div className="mt-3 p-3 bg-red-50 rounded border border-red-200">
+                            <p className="text-sm text-red-800">
+                              <strong>⏰ Time Expired.</strong> Your answers have been submitted automatically.
                             </p>
                           </div>
                         )}
@@ -329,9 +356,20 @@ const CandidateDashboard = () => {
                             </Button>
                           )}
 
-                        {test.started_at && !test.submitted_at && status !== 'expired' && (
+                        {test.started_at && !test.submitted_at && status !== 'expired' && status !== 'time-up' && (
                           <Button onClick={() => handleJoinTest(test.test_id)} variant="secondary">
                             Resume Test
+                          </Button>
+                        )}
+
+                        {/* View Results — only if submitted AND recruiter enabled immediate results */}
+                        {test.submitted_at && test.show_results_immediately && (
+                          <Button
+                            onClick={() => navigate(`/candidate/results/${test.assignment_id}`)}
+                            variant="outline"
+                            size="sm"
+                          >
+                            View Results
                           </Button>
                         )}
 

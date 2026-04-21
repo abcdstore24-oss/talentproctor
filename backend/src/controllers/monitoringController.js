@@ -5,6 +5,7 @@
 
 const MonitoringLog = require('../models/MonitoringLog');
 const TestCandidate = require('../models/TestCandidate');
+const { query } = require('../config/database'); // ← moved here from inside getLiveMonitoring()
 
 class MonitoringController {
   /**
@@ -49,7 +50,7 @@ class MonitoringController {
         latitude,
         longitude,
         user_agent: req.headers['user-agent'],
-        ip_address: req.ip || req.connection.remoteAddress,
+        ip_address: req.ip, // ← fixed: removed deprecated req.connection.remoteAddress
       });
 
       // Update counters in test_candidates table
@@ -110,7 +111,7 @@ class MonitoringController {
         severity: 'low',
         snapshot_url: snapshotUrl,
         user_agent: req.headers['user-agent'],
-        ip_address: req.ip || req.connection.remoteAddress,
+        ip_address: req.ip, // ← fixed: removed deprecated req.connection.remoteAddress
       });
 
       res.status(201).json({
@@ -297,7 +298,7 @@ class MonitoringController {
         ORDER BY tc.started_at DESC
       `;
 
-      const { query } = require('../config/database');
+      // ← query now comes from top-level import, not inline require
       const activeCandidates = await query(sql, [testId]);
 
       res.status(200).json({
