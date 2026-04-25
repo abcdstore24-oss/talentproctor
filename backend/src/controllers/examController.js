@@ -7,6 +7,8 @@ const TestCandidate = require('../models/TestCandidate');
 const Test = require('../models/Test');
 const Question = require('../models/Question');
 const Answer = require('../models/Answer');
+const Section = require('../models/Section');
+const CandidateQuestion = require('../models/CandidateQuestion');
 const { createToken } = require('../services/mobileCameraTokens');
 const { runAgainstTestCases } = require('../services/codeExecutor');
 
@@ -232,11 +234,16 @@ class ExamController {
         });
       }
 
-      // Check test is published
-      if (!['scheduled', 'active', 'completed'].includes(test.status) && test.status === 'draft') {
+      // Check test is in a state that allows starting
+      // Only 'scheduled' and 'active' tests can be started — draft/cancelled/completed cannot
+      if (!['scheduled', 'active'].includes(test.status)) {
         return res.status(400).json({
           success: false,
-          message: 'This test is not published yet',
+          message: test.status === 'draft'
+            ? 'This test has not been published yet.'
+            : test.status === 'cancelled'
+            ? 'This test has been cancelled.'
+            : 'This test is no longer available.',
         });
       }
 
@@ -303,7 +310,20 @@ class ExamController {
 
       const started = await TestCandidate.startTest(testId, candidateId);
 
-      const questions = await Question.getByTest(testId);
+      // Assign this candidate's questions (idempotent — no-op if already assigned).
+      // This is the point where randomisation happens for the first time.
+      await CandidateQuestion.assignIfNeeded(
+        assignment.assignment_id,
+        testId,
+        test.questions_per_candidate || null
+      );
+
+      // Return only this candidate's assigned questions (not the full pool)
+      const rawQuestions = await CandidateQuestion.getQuestionsForCandidate(assignment.assignment_id);
+      const questions = rawQuestions.map(q => Question.parseQuestion(q));
+
+      // Return section metadata so the frontend can render section headers
+      const sections = await Section.getByTest(testId);
 
       // Get existing answers
       const answers = await Answer.getAnswersByAssignment(assignment.assignment_id);
@@ -313,6 +333,7 @@ class ExamController {
         message: started ? 'Test started successfully' : 'Test already in progress',
         data: {
           test,
+          sections,
           questions: questions.map(q => ({
             ...q,
             correct_option: undefined,
@@ -366,13 +387,16 @@ class ExamController {
         });
       }
 
-      const questions = await Question.getByTest(testId);
+      const rawQuestions = await CandidateQuestion.getQuestionsForCandidate(assignment.assignment_id);
+      const questions = rawQuestions.map(q => Question.parseQuestion(q));
+      const sections = await Section.getByTest(testId);
       const answers = await Answer.getAnswersByAssignment(assignment.assignment_id);
 
       res.status(200).json({
         success: true,
         data: {
           test,
+          sections,
           questions: questions.map(q => ({
             ...q,
             correct_option: undefined,
@@ -487,8 +511,9 @@ class ExamController {
       // Submit test (record submission time)
       await TestCandidate.submitTest(testId, candidateId);
 
-      // Get questions and evaluate MCQ answers
-      const questions = await Question.getByTest(testId);
+      // Get only this candidate's assigned questions (not the full pool)
+      const rawQuestions = await CandidateQuestion.getQuestionsForCandidate(assignment.assignment_id);
+      const questions = rawQuestions.map(q => Question.parseQuestion(q));
       const answers = await Answer.getAnswersByAssignment(assignment.assignment_id);
 
       let totalScore = 0;
@@ -545,12 +570,15 @@ class ExamController {
         }
       }
 
-      // Get test total marks
-      const test = await Test.getById(testId);
-
-      // Guard against division-by-zero (test with no marks configured)
-      const totalMarks = test.total_marks || 0;
+      // Calculate total marks from the candidate's OWN assigned questions.
+      // Using test.total_marks would be wrong when candidates get a subset —
+      // e.g. a candidate picking 10 of 50 questions shouldn't be scored out of 100.
+      const candidateTotalMarks = questions.reduce((sum, q) => sum + (q.marks || 0), 0);
+      const totalMarks = candidateTotalMarks || 0;
       const percentage = totalMarks > 0 ? (totalScore / totalMarks) * 100 : 0;
+
+      // Still fetch test for show_results_immediately and mobile cam notification
+      const test = await Test.getById(testId);
 
       // Update score
       await TestCandidate.updateScore(testId, candidateId, totalScore, totalMarks || 1);

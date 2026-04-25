@@ -5,7 +5,8 @@
 
 const MonitoringLog = require('../models/MonitoringLog');
 const TestCandidate = require('../models/TestCandidate');
-const { query } = require('../config/database'); // ← moved here from inside getLiveMonitoring()
+const Test = require('../models/Test');
+const { query } = require('../config/database');
 
 class MonitoringController {
   /**
@@ -100,6 +101,16 @@ class MonitoringController {
         });
       }
 
+      // Sanitize filename — ensure the resolved path stays within the uploads directory
+      const uploadsDir = require('path').resolve(__dirname, '../../uploads/snapshots');
+      const resolvedPath = require('path').resolve(uploadsDir, req.file.filename);
+      if (!resolvedPath.startsWith(uploadsDir)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid file path.',
+        });
+      }
+
       // Get file URL (relative path)
       const snapshotUrl = `/uploads/snapshots/${req.file.filename}`;
 
@@ -149,6 +160,17 @@ class MonitoringController {
         });
       }
 
+      // Ownership check: recruiter can only access monitoring for their own tests
+      if (req.userRole === 'recruiter') {
+        const test = await Test.getById(assignment.test_id);
+        if (!test || test.recruiter_id !== req.userId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access denied. You do not own this test.',
+          });
+        }
+      }
+
       // Get logs
       const logs = await MonitoringLog.getLogsByAssignment(assignmentId, parseInt(limit));
       const summary = await MonitoringLog.getSummary(assignmentId);
@@ -176,6 +198,17 @@ class MonitoringController {
   static async getTestMonitoring(req, res) {
     try {
       const { testId } = req.params;
+
+      // Ownership check: recruiters can only view their own tests
+      if (req.userRole === 'recruiter') {
+        const test = await Test.getById(testId);
+        if (!test || test.recruiter_id !== req.userId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access denied. You do not own this test.',
+          });
+        }
+      }
 
       // Get stats for all candidates
       const stats = await MonitoringLog.getTestStats(testId);

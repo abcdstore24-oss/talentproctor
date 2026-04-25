@@ -24,21 +24,23 @@ export const AuthProvider = ({ children }) => {
   const checkAuth = async () => {
     try {
       const token = localStorage.getItem('accessToken');
-      const savedUser = localStorage.getItem('user');
 
-      if (token && savedUser) {
-        setUser(JSON.parse(savedUser));
+      if (!token) {
+        setLoading(false);
+        return;
+      }
+
+      // Don't optimistically set isAuthenticated — wait for backend confirmation.
+      // This prevents a flash of authenticated UI when the token is actually expired.
+      try {
+        const response = await authApi.getCurrentUser();
+        const verifiedUser = response.data.user;
+        setUser(verifiedUser);
         setIsAuthenticated(true);
-        
-        // Optionally verify token with backend
-        try {
-          const response = await authApi.getCurrentUser();
-          setUser(response.data.user);
-          localStorage.setItem('user', JSON.stringify(response.data.user));
-        } catch (error) {
-          // Token is invalid, logout
-          await logout();
-        }
+        localStorage.setItem('user', JSON.stringify(verifiedUser));
+      } catch (error) {
+        // Token is invalid or expired — clear everything
+        await logout();
       }
     } catch (error) {
       console.error('Auth check failed:', error);

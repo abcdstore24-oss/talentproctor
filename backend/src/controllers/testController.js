@@ -250,6 +250,14 @@ class TestController {
         });
       }
 
+      // Cannot re-publish a test that is already live or done
+      if (['active', 'completed', 'cancelled'].includes(test.status)) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot publish a test that is already '${test.status}'.`,
+        });
+      }
+
       // Check if test has questions
       if (test.question_count === 0) {
         return res.status(400).json({

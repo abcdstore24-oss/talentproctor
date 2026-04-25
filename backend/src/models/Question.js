@@ -16,8 +16,8 @@ class Question {
         test_id, question_type, question_number, question_text,
         option_a, option_b, option_c, option_d, correct_option,
         supported_languages, initial_codes, test_cases,
-        marks, difficulty
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        marks, difficulty, section_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     
     // Handle test_cases JSON
@@ -65,6 +65,7 @@ class Question {
       testCasesJson,
       questionData.marks || 1,
       questionData.difficulty || 'medium',
+      questionData.section_id || null,
     ]);
     
     return result.insertId;
@@ -142,7 +143,7 @@ class Question {
     const allowedFields = [
       'question_text', 'option_a', 'option_b', 'option_c', 'option_d',
       'correct_option', 'supported_languages', 'initial_codes', 'test_cases',
-      'marks', 'difficulty', 'question_number'
+      'marks', 'difficulty', 'question_number', 'section_id'
     ];
     
     const updates = [];

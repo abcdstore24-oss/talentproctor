@@ -105,6 +105,11 @@ app.use('/api/tests', require('./routes/testRoutes'));
 // Question Management Routes (Admin, Recruiter)
 app.use('/api/questions', require('./routes/questionRoutes'));
 
+// Section Routes (nested under tests + standalone)
+const sectionRoutes = require('./routes/sectionRoutes');
+app.use('/api/tests', sectionRoutes.nested);
+app.use('/api/sections', sectionRoutes.standalone);
+
 // Candidate Routes
 app.use('/api', require('./routes/candidateRoutes'));
 

@@ -7,7 +7,7 @@ const express = require('express');
 const router = express.Router();
 
 const AuthController = require('../controllers/authController');
-const { authenticate } = require('../middleware/authMiddleware');
+const { authenticate, authenticateRefreshToken } = require('../middleware/authMiddleware');
 const { validate } = require('../middleware/validationMiddleware');
 const {
   registerValidation,
@@ -57,7 +57,7 @@ router.get(
  */
 router.post(
   '/refresh',
-  authenticate,
+  authenticateRefreshToken,
   AuthController.refreshToken
 );
 

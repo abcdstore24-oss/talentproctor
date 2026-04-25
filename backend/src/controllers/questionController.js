@@ -106,8 +106,8 @@ class QuestionController {
    */
   static async createMCQQuestion(req, res) {
     try {
-      const { test_id, question_text, option_a, option_b, option_c, option_d, 
-              correct_option, marks, difficulty } = req.body;
+      const { test_id, question_text, option_a, option_b, option_c, option_d,
+              correct_option, marks, difficulty, section_id } = req.body;
       
       const test = await Test.getById(test_id);
       if (!test) {
@@ -138,6 +138,7 @@ class QuestionController {
         correct_option,
         marks: marks || 1,
         difficulty: difficulty || 'medium',
+        section_id: section_id || null,
       };
 
       const questionId = await Question.create(questionData);
@@ -165,14 +166,15 @@ class QuestionController {
    */
   static async createCodingQuestion(req, res) {
     try {
-      const { 
-        test_id, 
-        question_text, 
+      const {
+        test_id,
+        question_text,
         supported_languages,
         initial_codes,
-        test_cases, 
-        marks, 
-        difficulty 
+        test_cases,
+        marks,
+        difficulty,
+        section_id,
       } = req.body;
       
       const test = await Test.getById(test_id);
@@ -197,11 +199,12 @@ class QuestionController {
         question_type: 'coding',
         question_number,
         question_text,
-        supported_languages,       
+        supported_languages,
         initial_codes: initial_codes || {},
         test_cases,
         marks: marks || 5,
         difficulty: difficulty || 'medium',
+        section_id: section_id || null,
       };
 
       const questionId = await Question.create(questionData);

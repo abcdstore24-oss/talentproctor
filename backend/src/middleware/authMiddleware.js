@@ -3,7 +3,7 @@
  * Verifies JWT tokens and attaches user to request
  */
 
-const { verifyAccessToken, extractToken } = require('../utils/jwtHelper');
+const { verifyAccessToken, verifyRefreshToken, extractToken } = require('../utils/jwtHelper');
 const User = require('../models/User');
 
 /**
@@ -58,8 +58,53 @@ const authenticate = async (req, res, next) => {
 };
 
 /**
- * Optional authentication (doesn't fail if no token)
+ * Authenticate using a refresh token (used only by POST /auth/refresh)
+ * Reads from Authorization header (Bearer <refreshToken>)
  */
+const authenticateRefreshToken = async (req, res, next) => {
+  try {
+    const token = extractToken(req.headers.authorization);
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: 'Refresh token not provided.',
+      });
+    }
+
+    // Verify as a refresh token (different secret)
+    const decoded = verifyRefreshToken(token);
+
+    const user = await User.getById(decoded.userId);
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid refresh token. User not found.',
+      });
+    }
+
+    if (!user.is_active) {
+      return res.status(401).json({
+        success: false,
+        message: 'Account is deactivated.',
+      });
+    }
+
+    req.user = user;
+    req.userId = user.user_id;
+    req.userRole = user.role;
+
+    next();
+  } catch (error) {
+    return res.status(401).json({
+      success: false,
+      message: 'Invalid or expired refresh token. Please log in again.',
+    });
+  }
+};
+
+
 const optionalAuthenticate = async (req, res, next) => {
   try {
     const token = extractToken(req.headers.authorization);
@@ -84,5 +129,6 @@ const optionalAuthenticate = async (req, res, next) => {
 
 module.exports = {
   authenticate,
+  authenticateRefreshToken,
   optionalAuthenticate,
 };

@@ -29,6 +29,7 @@ const ExamInterface = () => {
   const [alert, setAlert] = useState(null);
   const [test, setTest] = useState(null);
   const [questions, setQuestions] = useState([]);
+  const [sections, setSections] = useState([]);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState({});
   const [visitedQuestions, setVisitedQuestions] = useState(new Set([0])); // Track visited
@@ -93,6 +94,7 @@ const ExamInterface = () => {
 
       setTest(examData.test);
       setQuestions(examData.questions || []);
+      setSections(examData.sections || []);
       setAssignment(examData.assignment);
 
       // Load existing answers
@@ -150,7 +152,7 @@ const ExamInterface = () => {
         eventDescription,
         severity,
       });
-  
+
       // Emit via socket
       emitProctoringEvent({
         testId: parseInt(testId),
@@ -158,45 +160,43 @@ const ExamInterface = () => {
         eventDescription,
         severity,
       });
-  
-      // ✅ NEW: Update local stats
+
+      // Update local stats and capture the fresh counts in the same operation.
+      // Reading proctoringStats directly here would give a stale closure value,
+      // so we capture the updated state from inside the updater function.
+      let updatedStats;
       setProctoringStats(prev => {
         const newStats = { ...prev };
-        
-        if (eventType === 'tab_switch') {
-          newStats.tabSwitches += 1;
-        } else if (eventType === 'window_blur') {
-          newStats.windowBlurs += 1;
-        } else if (eventType === 'copy_attempt' || eventType === 'paste_attempt') {
-          newStats.copyPaste += 1;
-        }
-        
+        if (eventType === 'tab_switch') newStats.tabSwitches += 1;
+        else if (eventType === 'window_blur') newStats.windowBlurs += 1;
+        else if (eventType === 'copy_attempt' || eventType === 'paste_attempt') newStats.copyPaste += 1;
         newStats.totalViolations = newStats.tabSwitches + newStats.windowBlurs + newStats.copyPaste;
-        
+        updatedStats = newStats;
         return newStats;
       });
-  
-      // ✅ NEW: Show warning to candidate
+
+      const maxTabSwitches = test?.max_tab_switches || 3;
+
       const warningMessages = {
         tab_switch: {
           title: '⚠️ Tab Switch Detected',
           message: 'You switched tabs or minimized the window. This activity is being monitored.',
-          count: `Tab switches: ${proctoringStats.tabSwitches + 1}/${test?.max_tab_switches || 3}`,
+          count: `Tab switches: ${updatedStats?.tabSwitches ?? 0}/${maxTabSwitches}`,
         },
         window_blur: {
           title: '⚠️ Window Focus Lost',
           message: 'The exam window lost focus. Please stay focused on the test.',
-          count: `Window blurs: ${proctoringStats.windowBlurs + 1}`,
+          count: `Window blurs: ${updatedStats?.windowBlurs ?? 0}`,
         },
         copy_attempt: {
           title: '🚨 Copy Attempt Detected',
           message: 'Copying content is not allowed during the exam.',
-          count: `Copy/Paste attempts: ${proctoringStats.copyPaste + 1}`,
+          count: `Copy/Paste attempts: ${updatedStats?.copyPaste ?? 0}`,
         },
         paste_attempt: {
           title: '🚨 Paste Attempt Detected',
           message: 'Pasting content is not allowed during the exam.',
-          count: `Copy/Paste attempts: ${proctoringStats.copyPaste + 1}`,
+          count: `Copy/Paste attempts: ${updatedStats?.copyPaste ?? 0}`,
         },
         right_click: {
           title: 'ℹ️ Right-Click Disabled',
@@ -209,15 +209,29 @@ const ExamInterface = () => {
           count: null,
         },
       };
-  
+
       const warning = warningMessages[eventType];
       if (warning) {
-        setProctoringWarning({
-          ...warning,
-          severity,
-        });
+        setProctoringWarning({ ...warning, severity });
       }
-  
+
+      // Auto-submit when tab switch limit is hit
+      // The max_tab_switches field is stored in the tests table and returned with the test object.
+      if (
+        eventType === 'tab_switch' &&
+        updatedStats &&
+        updatedStats.tabSwitches >= maxTabSwitches
+      ) {
+        console.warn(`⛔ Tab switch limit reached (${updatedStats.tabSwitches}/${maxTabSwitches}). Auto-submitting.`);
+        setProctoringWarning({
+          title: '⛔ Exam Auto-Submitted',
+          message: `You exceeded the maximum number of tab switches (${maxTabSwitches}). Your exam has been automatically submitted.`,
+          count: null,
+          severity: 'critical',
+        });
+        setTimeout(() => handleSubmit(true), 2000);
+      }
+
       console.log(`📊 Proctoring event logged: ${eventType}`);
     } catch (error) {
       console.error('Failed to log proctoring event:', error);
@@ -714,6 +728,20 @@ const ExamInterface = () => {
           {/* Question Panel */}
           <div className="col-span-1 md:col-span-9 order-2 md:order-1">
             <div className="card">
+              {/* Section breadcrumb — only shown when test has sections */}
+              {sections.length > 0 && currentQuestion.section_id && (() => {
+                const sec = sections.find(s => s.section_id === currentQuestion.section_id);
+                return sec ? (
+                  <div className="mb-4 flex items-center gap-2">
+                    <span className="text-xs font-semibold text-primary-700 bg-primary-50 border border-primary-200 rounded-full px-3 py-0.5">
+                      {sec.title}
+                    </span>
+                    {sec.description && (
+                      <span className="text-xs text-gray-400">{sec.description}</span>
+                    )}
+                  </div>
+                ) : null;
+              })()}
               <div className="border-b pb-4 mb-6">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-sm font-medium text-gray-600">
@@ -970,33 +998,104 @@ const ExamInterface = () => {
                 </div>
               </div>
 
-              {/* Question buttons */}
-              <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
-                {questions.map((q, idx) => {
-                  const isAnswered = isQuestionAnswered(q.question_id);
-                  const isCurrent = idx === currentQuestionIndex;
-                  const isVisited = isQuestionVisited(idx);
-                  return (
-                    <button
-                      key={q.question_id}
-                      onClick={() => goToQuestion(idx)}
-                      className={`
-                        w-full aspect-square rounded text-xs font-medium transition-colors
-                        ${isCurrent
-                          ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1'
-                          : isAnswered
-                          ? 'bg-green-100 text-green-800 hover:bg-green-200'
-                          : isVisited
-                          ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                        }
-                      `}
-                    >
-                      {idx + 1}
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Question buttons — grouped by section if sections exist */}
+              {sections.length > 0 ? (
+                <div className="space-y-3">
+                  {sections.map(section => {
+                    const sectionQs = questions
+                      .map((q, idx) => ({ q, idx }))
+                      .filter(({ q }) => q.section_id === section.section_id);
+                    if (sectionQs.length === 0) return null;
+                    return (
+                      <div key={section.section_id}>
+                        <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 truncate">
+                          {section.title}
+                        </p>
+                        <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
+                          {sectionQs.map(({ q, idx }) => {
+                            const isAnswered = isQuestionAnswered(q.question_id);
+                            const isCurrent = idx === currentQuestionIndex;
+                            const isVisited = isQuestionVisited(idx);
+                            return (
+                              <button
+                                key={q.question_id}
+                                onClick={() => goToQuestion(idx)}
+                                className={`
+                                  w-full aspect-square rounded text-xs font-medium transition-colors
+                                  ${isCurrent
+                                    ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1'
+                                    : isAnswered
+                                    ? 'bg-green-100 text-green-800 hover:bg-green-200'
+                                    : isVisited
+                                    ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
+                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                  }
+                                `}
+                              >
+                                {idx + 1}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {/* Unsectioned questions (shouldn't exist if sections are set up correctly) */}
+                  {(() => {
+                    const unsectioned = questions
+                      .map((q, idx) => ({ q, idx }))
+                      .filter(({ q }) => !q.section_id);
+                    if (unsectioned.length === 0) return null;
+                    return (
+                      <div>
+                        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Other</p>
+                        <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
+                          {unsectioned.map(({ q, idx }) => {
+                            const isAnswered = isQuestionAnswered(q.question_id);
+                            const isCurrent = idx === currentQuestionIndex;
+                            const isVisited = isQuestionVisited(idx);
+                            return (
+                              <button key={q.question_id} onClick={() => goToQuestion(idx)}
+                                className={`w-full aspect-square rounded text-xs font-medium transition-colors ${isCurrent ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1' : isAnswered ? 'bg-green-100 text-green-800 hover:bg-green-200' : isVisited ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                              >
+                                {idx + 1}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : (
+                /* Flat list — original behaviour when no sections defined */
+                <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
+                  {questions.map((q, idx) => {
+                    const isAnswered = isQuestionAnswered(q.question_id);
+                    const isCurrent = idx === currentQuestionIndex;
+                    const isVisited = isQuestionVisited(idx);
+                    return (
+                      <button
+                        key={q.question_id}
+                        onClick={() => goToQuestion(idx)}
+                        className={`
+                          w-full aspect-square rounded text-xs font-medium transition-colors
+                          ${isCurrent
+                            ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1'
+                            : isAnswered
+                            ? 'bg-green-100 text-green-800 hover:bg-green-200'
+                            : isVisited
+                            ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                          }
+                        `}
+                      >
+                        {idx + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Legend */}
               <div className="mt-3 flex flex-wrap md:flex-col gap-x-3 gap-y-1 md:gap-y-2">

@@ -9,6 +9,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as testApi from '../../api/testApi';
 import * as questionApi from '../../api/questionApi';
+import * as sectionApi from '../../api/sectionApi';
 import Button from '../../components/common/Button';
 import Alert from '../../components/common/Alert';
 import Modal from '../../components/common/Modal';
@@ -117,273 +118,165 @@ const TestQuestions = () => {
   const { testId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  
-  // State
+
   const [test, setTest] = useState(null);
   const [questions, setQuestions] = useState([]);
+  const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [alert, setAlert] = useState(null);
-  
-  // Modals
+
   const [showMCQModal, setShowMCQModal] = useState(false);
   const [showCodingModal, setShowCodingModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [selectedQuestion, setSelectedQuestion] = useState(null);
-  
-  // Active language tab for coding modal
   const [activeLanguageTab, setActiveLanguageTab] = useState(null);
-  
-  // MCQ Form
-  const [mcqForm, setMcqForm] = useState({
-    question_text: '',
-    option_a: '',
-    option_b: '',
-    option_c: '',
-    option_d: '',
-    correct_option: 'a',
-    marks: 1,
-    difficulty: 'medium',
-  });
-  
-  // Coding Form
-  const [codingForm, setCodingForm] = useState({
-    question_text: '',
-    supported_languages: [],
-    initial_codes: {}, // Object: { javascript: "code...", python: "code..." }
-    test_cases: [{ input: '', expected_output: '', is_hidden: false }],
-    marks: 5,
-    difficulty: 'medium',
-  });
 
-  // Language toggle function
+  const [showSectionModal, setShowSectionModal] = useState(false);
+  const [showDeleteSectionModal, setShowDeleteSectionModal] = useState(false);
+  const [selectedSection, setSelectedSection] = useState(null);
+  const [sectionForm, setSectionForm] = useState({ title: '', description: '', questions_to_pick: '', time_limit_minutes: '' });
+
+  const [mcqForm, setMcqForm] = useState({ question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_option: 'a', marks: 1, difficulty: 'medium', section_id: '' });
+  const [codingForm, setCodingForm] = useState({ question_text: '', supported_languages: [], initial_codes: {}, test_cases: [{ input: '', expected_output: '', is_hidden: false }], marks: 5, difficulty: 'medium', section_id: '' });
+
   const toggleLanguage = (langValue) => {
     const currentLangs = codingForm.supported_languages || [];
     const currentCodes = codingForm.initial_codes || {};
-    
     if (currentLangs.includes(langValue)) {
-      // Remove language
       const newLangs = currentLangs.filter(l => l !== langValue);
       const newCodes = { ...currentCodes };
       delete newCodes[langValue];
-      
-      setCodingForm({
-        ...codingForm,
-        supported_languages: newLangs,
-        initial_codes: newCodes,
-      });
-      
-      // If removed active tab, switch to first available
-      if (activeLanguageTab === langValue) {
-        setActiveLanguageTab(newLangs[0] || null);
-      }
+      setCodingForm({ ...codingForm, supported_languages: newLangs, initial_codes: newCodes });
+      if (activeLanguageTab === langValue) setActiveLanguageTab(newLangs[0] || null);
     } else {
-      // Add language with default starter code + driver code
       const lang = AVAILABLE_LANGUAGES.find(l => l.value === langValue);
-      const newCodes = {
-        ...currentCodes,
-        [langValue]: lang.starter,
-        [`_driver_${langValue}`]: lang.driver || '',
-      };
-      
-      setCodingForm({
-        ...codingForm,
-        supported_languages: [...currentLangs, langValue],
-        initial_codes: newCodes,
-      });
-      
-      // Set as active tab if first language
-      if (!activeLanguageTab) {
-        setActiveLanguageTab(langValue);
-      }
+      const newCodes = { ...currentCodes, [langValue]: lang.starter, [`_driver_${langValue}`]: lang.driver || '' };
+      setCodingForm({ ...codingForm, supported_languages: [...currentLangs, langValue], initial_codes: newCodes });
+      if (!activeLanguageTab) setActiveLanguageTab(langValue);
     }
   };
+  const updateInitialCode = (lv, code) => setCodingForm({ ...codingForm, initial_codes: { ...codingForm.initial_codes, [lv]: code } });
+  const updateDriverCode = (lv, code) => setCodingForm({ ...codingForm, initial_codes: { ...codingForm.initial_codes, [`_driver_${lv}`]: code } });
 
-  // Update initial code (template shown to candidate) for specific language
-  const updateInitialCode = (langValue, code) => {
-    setCodingForm({
-      ...codingForm,
-      initial_codes: {
-        ...codingForm.initial_codes,
-        [langValue]: code,
-      },
-    });
-  };
-
-  // Update driver code (hidden from candidate) for specific language
-  const updateDriverCode = (langValue, code) => {
-    setCodingForm({
-      ...codingForm,
-      initial_codes: {
-        ...codingForm.initial_codes,
-        [`_driver_${langValue}`]: code,
-      },
-    });
-  };
-
-  // Load test and questions
-  useEffect(() => {
-    loadData();
-  }, [testId]);
+  useEffect(() => { loadData(); }, [testId]);
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const [testRes, questionsRes] = await Promise.all([
+      const [testRes, questionsRes, sectionsRes] = await Promise.all([
         testApi.getTestById(testId),
         questionApi.getTestQuestions(testId),
+        sectionApi.getSections(testId),
       ]);
       setTest(testRes.data.test);
       setQuestions(questionsRes.data.questions);
+      setSections(sectionsRes.data.sections || []);
     } catch (error) {
-      console.error('Load data error:', error);
       setAlert({ type: 'error', message: 'Failed to load data' });
     } finally {
       setLoading(false);
     }
   };
 
-  // Create MCQ question
+  const handleCreateSection = async (e) => {
+    e.preventDefault();
+    try {
+      await sectionApi.createSection(testId, {
+        title: sectionForm.title,
+        description: sectionForm.description || undefined,
+        questions_to_pick: sectionForm.questions_to_pick ? parseInt(sectionForm.questions_to_pick) : null,
+        time_limit_minutes: sectionForm.time_limit_minutes ? parseInt(sectionForm.time_limit_minutes) : null,
+      });
+      setAlert({ type: 'success', message: 'Section created!' });
+      setShowSectionModal(false);
+      setSectionForm({ title: '', description: '', questions_to_pick: '', time_limit_minutes: '' });
+      loadData();
+    } catch (error) {
+      setAlert({ type: 'error', message: error.response?.data?.message || 'Failed to create section' });
+    }
+  };
+
+  const handleDeleteSection = async () => {
+    try {
+      await sectionApi.deleteSection(selectedSection.section_id);
+      setAlert({ type: 'success', message: 'Section deleted. Its questions are now unsectioned.' });
+      setShowDeleteSectionModal(false);
+      setSelectedSection(null);
+      loadData();
+    } catch (error) {
+      setAlert({ type: 'error', message: error.response?.data?.message || 'Failed to delete section' });
+    }
+  };
+
   const handleCreateMCQ = async (e) => {
     e.preventDefault();
     try {
-      await questionApi.createMCQQuestion({
-        ...mcqForm,
-        test_id: parseInt(testId),
-      });
-      setAlert({ type: 'success', message: 'MCQ question added successfully!' });
+      await questionApi.createMCQQuestion({ ...mcqForm, test_id: parseInt(testId), section_id: mcqForm.section_id ? parseInt(mcqForm.section_id) : null });
+      setAlert({ type: 'success', message: 'MCQ question added!' });
       setShowMCQModal(false);
       resetMCQForm();
       loadData();
     } catch (error) {
-      setAlert({ 
-        type: 'error', 
-        message: error.response?.data?.message || 'Failed to add question' 
-      });
+      setAlert({ type: 'error', message: error.response?.data?.message || 'Failed to add question' });
     }
   };
 
-  // Create coding question
   const handleCreateCoding = async (e) => {
     e.preventDefault();
-    
-    // Validate at least one language selected
     if (!codingForm.supported_languages || codingForm.supported_languages.length === 0) {
-      setAlert({
-        type: 'error',
-        message: 'Please select at least one programming language'
-      });
+      setAlert({ type: 'error', message: 'Please select at least one programming language' });
       return;
     }
-    
     try {
-      await questionApi.createCodingQuestion({
-        ...codingForm,
-        test_id: parseInt(testId),
-      });
-      setAlert({ type: 'success', message: 'Coding question added successfully!' });
+      await questionApi.createCodingQuestion({ ...codingForm, test_id: parseInt(testId), section_id: codingForm.section_id ? parseInt(codingForm.section_id) : null });
+      setAlert({ type: 'success', message: 'Coding question added!' });
       setShowCodingModal(false);
       resetCodingForm();
       loadData();
     } catch (error) {
-      setAlert({ 
-        type: 'error', 
-        message: error.response?.data?.message || 'Failed to add question' 
-      });
+      setAlert({ type: 'error', message: error.response?.data?.message || 'Failed to add question' });
     }
   };
 
-  // Delete question
   const handleDeleteQuestion = async () => {
     try {
       await questionApi.deleteQuestion(selectedQuestion.question_id);
-      setAlert({ type: 'success', message: 'Question deleted successfully!' });
+      setAlert({ type: 'success', message: 'Question deleted!' });
       setShowDeleteModal(false);
       setSelectedQuestion(null);
       loadData();
     } catch (error) {
-      setAlert({ 
-        type: 'error', 
-        message: error.response?.data?.message || 'Failed to delete question' 
-      });
+      setAlert({ type: 'error', message: error.response?.data?.message || 'Failed to delete question' });
     }
   };
 
-  // Add test case
-  const addTestCase = () => {
-    setCodingForm({
-      ...codingForm,
-      test_cases: [...codingForm.test_cases, { input: '', expected_output: '', is_hidden: false }],
-    });
+  const addTestCase = () => setCodingForm({ ...codingForm, test_cases: [...codingForm.test_cases, { input: '', expected_output: '', is_hidden: false }] });
+  const removeTestCase = (i) => setCodingForm({ ...codingForm, test_cases: codingForm.test_cases.filter((_, idx) => idx !== i) });
+  const resetMCQForm = () => setMcqForm({ question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_option: 'a', marks: 1, difficulty: 'medium', section_id: '' });
+  const resetCodingForm = () => { setCodingForm({ question_text: '', supported_languages: [], initial_codes: {}, test_cases: [{ input: '', expected_output: '', is_hidden: false }], marks: 5, difficulty: 'medium', section_id: '' }); setActiveLanguageTab(null); };
+  const openDeleteModal = (q) => { setSelectedQuestion(q); setShowDeleteModal(true); };
+  const getDifficultyBadge = (d) => ({ easy: 'badge-success', medium: 'badge-warning', hard: 'badge-danger' }[d] || 'badge-secondary');
+
+  const questionsGrouped = () => {
+    if (sections.length === 0) return [{ section: null, questions }];
+    const groups = sections.map(s => ({ section: s, questions: questions.filter(q => q.section_id === s.section_id) }));
+    const unsectioned = questions.filter(q => !q.section_id);
+    if (unsectioned.length > 0) groups.push({ section: null, questions: unsectioned });
+    return groups;
   };
 
-  // Remove test case
-  const removeTestCase = (index) => {
-    const newTestCases = codingForm.test_cases.filter((_, i) => i !== index);
-    setCodingForm({ ...codingForm, test_cases: newTestCases });
-  };
+  const SectionSelect = ({ value, onChange }) => sections.length > 0 ? (
+    <div>
+      <label className="block text-sm font-medium text-gray-700 mb-1">Section (optional)</label>
+      <select value={value} onChange={onChange} className="input">
+        <option value="">— No section —</option>
+        {sections.map(s => <option key={s.section_id} value={s.section_id}>{s.title}</option>)}
+      </select>
+    </div>
+  ) : null;
 
-  const resetMCQForm = () => {
-    setMcqForm({
-      question_text: '',
-      option_a: '',
-      option_b: '',
-      option_c: '',
-      option_d: '',
-      correct_option: 'a',
-      marks: 1,
-      difficulty: 'medium',
-    });
-  };
-
-  const resetCodingForm = () => {
-    setCodingForm({
-      question_text: '',
-      supported_languages: [],
-      initial_codes: {},
-      test_cases: [{ input: '', expected_output: '', is_hidden: false }],
-      marks: 5,
-      difficulty: 'medium',
-    });
-    setActiveLanguageTab(null);
-  };
-  
-  const openDeleteModal = (question) => {
-    setSelectedQuestion(question);
-    setShowDeleteModal(true);
-  };
-
-  const getDifficultyBadge = (difficulty) => {
-    const badges = {
-      easy: 'badge-success',
-      medium: 'badge-warning',
-      hard: 'badge-danger',
-    };
-    return badges[difficulty] || 'badge-secondary';
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <div className="spinner mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!test) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-gray-600">Test not found</p>
-          <Button onClick={() => navigate('/recruiter/dashboard')} className="mt-4">
-            Back to Dashboard
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <div className="min-h-screen flex items-center justify-center"><div className="spinner mx-auto"></div></div>;
+  if (!test) return <div className="min-h-screen flex items-center justify-center"><Button onClick={() => navigate('/recruiter/dashboard')}>Back to Dashboard</Button></div>;
 
   const mcqCount = questions.filter(q => q.question_type === 'mcq').length;
   const codingCount = questions.filter(q => q.question_type === 'coding').length;
@@ -391,159 +284,129 @@ const TestQuestions = () => {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Header */}
       <header className="bg-white shadow">
         <div className="container-custom py-6">
           <div className="flex justify-between items-center mb-4">
             <div>
-              <Button 
-                variant="outline" 
-                onClick={() => navigate('/recruiter/dashboard')}
-                className="mb-2"
-              >
-                ← Back to Tests
-              </Button>
+              <Button variant="outline" onClick={() => navigate('/recruiter/dashboard')} className="mb-2">← Back to Tests</Button>
               <h1 className="text-3xl font-bold text-gray-900">{test.title}</h1>
-              <p className="mt-1 text-sm text-gray-600">
-                Manage questions for this test
-              </p>
+              <p className="mt-1 text-sm text-gray-600">Manage questions for this test</p>
             </div>
           </div>
-
-          {/* Stats */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-6">
-            <div className="bg-primary-50 rounded-lg p-4">
-              <p className="text-sm text-primary-600 font-medium">Total Questions</p>
-              <p className="text-2xl font-bold text-primary-900">{questions.length}</p>
-            </div>
-            <div className="bg-blue-50 rounded-lg p-4">
-              <p className="text-sm text-blue-600 font-medium">MCQ Questions</p>
-              <p className="text-2xl font-bold text-blue-900">{mcqCount}</p>
-            </div>
-            <div className="bg-purple-50 rounded-lg p-4">
-              <p className="text-sm text-purple-600 font-medium">Coding Questions</p>
-              <p className="text-2xl font-bold text-purple-900">{codingCount}</p>
-            </div>
-            <div className="bg-secondary-50 rounded-lg p-4">
-              <p className="text-sm text-secondary-600 font-medium">Total Marks</p>
-              <p className="text-2xl font-bold text-secondary-900">{totalMarks}</p>
-            </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
+            <div className="bg-primary-50 rounded-lg p-4"><p className="text-sm text-primary-600 font-medium">Total Questions</p><p className="text-2xl font-bold text-primary-900">{questions.length}</p></div>
+            <div className="bg-blue-50 rounded-lg p-4"><p className="text-sm text-blue-600 font-medium">MCQ</p><p className="text-2xl font-bold text-blue-900">{mcqCount}</p></div>
+            <div className="bg-purple-50 rounded-lg p-4"><p className="text-sm text-purple-600 font-medium">Coding</p><p className="text-2xl font-bold text-purple-900">{codingCount}</p></div>
+            <div className="bg-secondary-50 rounded-lg p-4"><p className="text-sm text-secondary-600 font-medium">Total Marks</p><p className="text-2xl font-bold text-secondary-900">{totalMarks}</p></div>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="container-custom py-12">
-        {alert && (
-          <div className="mb-6">
-            <Alert
-              type={alert.type}
-              message={alert.message}
-              onClose={() => setAlert(null)}
-            />
-          </div>
-        )}
+        {alert && <div className="mb-6"><Alert type={alert.type} message={alert.message} onClose={() => setAlert(null)} /></div>}
 
-        {/* Add Question Buttons */}
+        {/* Sections panel */}
+        <div className="card mb-6">
+          <div className="flex justify-between items-center mb-4">
+            <div>
+              <h2 className="text-xl font-semibold text-gray-900">Sections</h2>
+              <p className="text-sm text-gray-500 mt-0.5">Optional — group questions into named sections. Leave empty for a flat list.</p>
+            </div>
+            <Button variant="outline" onClick={() => setShowSectionModal(true)}>+ Add Section</Button>
+          </div>
+          {sections.length === 0 ? (
+            <p className="text-sm text-gray-400 italic">No sections — all questions shown as a flat list.</p>
+          ) : (
+            <div className="space-y-2">
+              {sections.map((s, i) => {
+                const sqCount = questions.filter(q => q.section_id === s.section_id).length;
+                return (
+                  <div key={s.section_id} className="flex items-center justify-between border border-gray-200 rounded-lg px-4 py-3 bg-gray-50">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-bold text-gray-400 w-5">{i + 1}</span>
+                      <div>
+                        <p className="font-medium text-gray-900">{s.title}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          {sqCount} question{sqCount !== 1 ? 's' : ''}
+                          {s.questions_to_pick ? ` · picks ${s.questions_to_pick} randomly per candidate` : ' · all questions shown'}
+                          {s.time_limit_minutes ? ` · ${s.time_limit_minutes} min limit` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button onClick={() => { setSelectedSection(s); setShowDeleteSectionModal(true); }} className="text-red-400 hover:text-red-600 ml-4">
+                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Add question buttons */}
         <div className="card mb-6">
           <div className="flex justify-between items-center">
             <h2 className="text-xl font-semibold text-gray-900">Add Questions</h2>
             <div className="flex space-x-3">
-              <Button onClick={() => setShowMCQModal(true)}>
-                + Add MCQ Question
-              </Button>
-              <Button variant="secondary" onClick={() => setShowCodingModal(true)}>
-                + Add Coding Question
-              </Button>
+              <Button onClick={() => setShowMCQModal(true)}>+ Add MCQ</Button>
+              <Button variant="secondary" onClick={() => setShowCodingModal(true)}>+ Add Coding</Button>
             </div>
           </div>
         </div>
 
-        {/* Questions List */}
+        {/* Questions list grouped by section */}
         <div className="card">
           <h2 className="text-xl font-semibold text-gray-900 mb-6">Questions</h2>
-
           {questions.length === 0 ? (
             <div className="text-center py-12">
-              <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
               <p className="mt-4 text-gray-600">No questions added yet</p>
               <p className="mt-2 text-sm text-gray-500">Click the buttons above to add MCQ or Coding questions</p>
             </div>
           ) : (
-            <div className="space-y-4">
-              {questions.map((q, index) => (
-                <div key={q.question_id} className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50">
-                  <div className="flex justify-between items-start">
-                    <div className="flex-1">
-                      <div className="flex items-center space-x-3 mb-2">
-                        <span className="text-sm font-medium text-gray-500">Q{index + 1}</span>
-                        <span className={`badge ${q.question_type === 'mcq' ? 'badge-info' : 'badge-secondary'}`}>
-                          {q.question_type.toUpperCase()}
-                        </span>
-                        <span className={`badge ${getDifficultyBadge(q.difficulty)}`}>
-                          {q.difficulty}
-                        </span>
-                        <span className="text-sm text-gray-500">{q.marks} marks</span>
-                      </div>
-                      <p className="text-gray-900 font-medium mb-2">{q.question_text}</p>
-                      
-                      {q.question_type === 'mcq' && (
-                        <div className="grid grid-cols-2 gap-2 mt-2 text-sm">
-                          <div className={`p-2 rounded ${q.correct_option === 'a' ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}>
-                            A. {q.option_a}
-                          </div>
-                          <div className={`p-2 rounded ${q.correct_option === 'b' ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}>
-                            B. {q.option_b}
-                          </div>
-                          <div className={`p-2 rounded ${q.correct_option === 'c' ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}>
-                            C. {q.option_c}
-                          </div>
-                          <div className={`p-2 rounded ${q.correct_option === 'd' ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}>
-                            D. {q.option_d}
-                          </div>
-                        </div>
-                      )}
-
-                      {q.question_type === 'coding' && (
-                        <div className="mt-2 text-sm text-gray-600 space-y-1">
-                          <p>
-                            <strong>Languages:</strong>{' '}
-                            {q.supported_languages && q.supported_languages.length > 0 ? (
-                              <span className="inline-flex flex-wrap gap-1">
-                                {q.supported_languages.map((lang) => (
-                                  <span
-                                    key={lang}
-                                    className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800"
-                                  >
-                                    {lang.toUpperCase()}
-                                  </span>
-                                ))}
-                              </span>
-                            ) : (
-                              <span className="text-gray-400">No languages specified</span>
-                            )}
-                          </p>
-                          <p><strong>Test Cases:</strong> {q.test_cases?.length || 0}</p>
-                          {q.initial_codes && Object.keys(q.initial_codes).filter(k => !k.startsWith('_driver_')).length > 0 && (
-                            <p>
-                              <strong>Has Starter Code:</strong>{' '}
-                              {Object.keys(q.initial_codes).filter(k => !k.startsWith('_driver_')).map(k => k.toUpperCase()).join(', ')}
-                            </p>
-                          )}
-                        </div>
-                      )}
+            <div className="space-y-6">
+              {questionsGrouped().map(({ section, questions: qs }) => (
+                <div key={section?.section_id ?? 'unsectioned'}>
+                  {section && (
+                    <div className="flex items-center gap-3 mb-3">
+                      <span className="text-sm font-semibold text-primary-700 bg-primary-50 border border-primary-200 rounded-full px-3 py-0.5">{section.title}</span>
+                      {section.questions_to_pick && <span className="text-xs text-gray-500">picks {section.questions_to_pick} of {qs.length} per candidate</span>}
                     </div>
-                    
-                    <button
-                      onClick={() => openDeleteModal(q)}
-                      className="text-red-600 hover:text-red-900 ml-4"
-                    >
-                      <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                        <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
-                      </svg>
-                    </button>
+                  )}
+                  {sections.length > 0 && !section && qs.length > 0 && <div className="mb-3"><span className="text-sm font-semibold text-gray-400 italic">Unsectioned</span></div>}
+                  <div className="space-y-3">
+                    {qs.map((q) => (
+                      <div key={q.question_id} className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50">
+                        <div className="flex justify-between items-start">
+                          <div className="flex-1">
+                            <div className="flex items-center space-x-3 mb-2">
+                              <span className="text-sm font-medium text-gray-500">Q{q.question_number}</span>
+                              <span className={`badge ${q.question_type === 'mcq' ? 'badge-info' : 'badge-secondary'}`}>{q.question_type.toUpperCase()}</span>
+                              <span className={`badge ${getDifficultyBadge(q.difficulty)}`}>{q.difficulty}</span>
+                              <span className="text-sm text-gray-500">{q.marks} marks</span>
+                            </div>
+                            <p className="text-gray-900 font-medium mb-2">{q.question_text}</p>
+                            {q.question_type === 'mcq' && (
+                              <div className="grid grid-cols-2 gap-2 mt-2 text-sm">
+                                {['a','b','c','d'].map(opt => (
+                                  <div key={opt} className={`p-2 rounded ${q.correct_option === opt ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}>
+                                    {opt.toUpperCase()}. {q[`option_${opt}`]}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {q.question_type === 'coding' && (
+                              <div className="mt-2 text-sm text-gray-600 space-y-1">
+                                <p><strong>Languages:</strong>{' '}{q.supported_languages?.map(l => <span key={l} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 mr-1">{l.toUpperCase()}</span>)}</p>
+                                <p><strong>Test Cases:</strong> {q.test_cases?.length || 0}</p>
+                              </div>
+                            )}
+                          </div>
+                          <button onClick={() => openDeleteModal(q)} className="text-red-600 hover:text-red-900 ml-4">
+                            <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}
@@ -552,370 +415,177 @@ const TestQuestions = () => {
         </div>
       </main>
 
+      {/* Create Section Modal */}
+      <Modal isOpen={showSectionModal} onClose={() => setShowSectionModal(false)} title="Add Section" size="md">
+        <form onSubmit={handleCreateSection} className="space-y-4">
+          <Input label="Section Title *" value={sectionForm.title} onChange={e => setSectionForm({ ...sectionForm, title: e.target.value })} placeholder="e.g., Data Structures, SQL, Aptitude" required />
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Description (optional)</label>
+            <textarea value={sectionForm.description} onChange={e => setSectionForm({ ...sectionForm, description: e.target.value })} className="input" rows="2" placeholder="Brief description shown to candidate..." />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <Input label="Questions to pick per candidate" type="number" min="1" value={sectionForm.questions_to_pick} onChange={e => setSectionForm({ ...sectionForm, questions_to_pick: e.target.value })} placeholder="Leave blank = all" />
+              <p className="text-xs text-gray-400 mt-1">Leave blank to show all questions.</p>
+            </div>
+            <div>
+              <Input label="Section time limit (minutes)" type="number" min="1" value={sectionForm.time_limit_minutes} onChange={e => setSectionForm({ ...sectionForm, time_limit_minutes: e.target.value })} placeholder="Leave blank = no limit" />
+              <p className="text-xs text-gray-400 mt-1">Leave blank to use the overall timer.</p>
+            </div>
+          </div>
+          <div className="flex space-x-3 pt-2">
+            <Button type="submit" fullWidth>Create Section</Button>
+            <Button type="button" variant="outline" fullWidth onClick={() => setShowSectionModal(false)}>Cancel</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Section Modal */}
+      <Modal isOpen={showDeleteSectionModal} onClose={() => setShowDeleteSectionModal(false)} title="Delete Section" size="sm">
+        <div className="space-y-4">
+          <p className="text-gray-600">Delete section <strong>{selectedSection?.title}</strong>? Its questions will remain but become unsectioned.</p>
+          <div className="flex space-x-3">
+            <Button variant="danger" fullWidth onClick={handleDeleteSection}>Delete</Button>
+            <Button variant="outline" fullWidth onClick={() => setShowDeleteSectionModal(false)}>Cancel</Button>
+          </div>
+        </div>
+      </Modal>
+
       {/* MCQ Modal */}
-      <Modal
-        isOpen={showMCQModal}
-        onClose={() => setShowMCQModal(false)}
-        title="Add MCQ Question"
-        size="lg"
-      >
+      <Modal isOpen={showMCQModal} onClose={() => setShowMCQModal(false)} title="Add MCQ Question" size="lg">
         <form onSubmit={handleCreateMCQ} className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Question Text</label>
-            <textarea
-              value={mcqForm.question_text}
-              onChange={(e) => setMcqForm({ ...mcqForm, question_text: e.target.value })}
-              className="input"
-              rows="3"
-              placeholder="Enter your question..."
-              required
-            />
+            <textarea value={mcqForm.question_text} onChange={e => setMcqForm({ ...mcqForm, question_text: e.target.value })} className="input" rows="3" placeholder="Enter your question..." required />
           </div>
-
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Input
-              label="Option A"
-              value={mcqForm.option_a}
-              onChange={(e) => setMcqForm({ ...mcqForm, option_a: e.target.value })}
-              required
-            />
-            <Input
-              label="Option B"
-              value={mcqForm.option_b}
-              onChange={(e) => setMcqForm({ ...mcqForm, option_b: e.target.value })}
-              required
-            />
-            <Input
-              label="Option C"
-              value={mcqForm.option_c}
-              onChange={(e) => setMcqForm({ ...mcqForm, option_c: e.target.value })}
-              required
-            />
-            <Input
-              label="Option D"
-              value={mcqForm.option_d}
-              onChange={(e) => setMcqForm({ ...mcqForm, option_d: e.target.value })}
-              required
-            />
+            <Input label="Option A" value={mcqForm.option_a} onChange={e => setMcqForm({ ...mcqForm, option_a: e.target.value })} required />
+            <Input label="Option B" value={mcqForm.option_b} onChange={e => setMcqForm({ ...mcqForm, option_b: e.target.value })} required />
+            <Input label="Option C" value={mcqForm.option_c} onChange={e => setMcqForm({ ...mcqForm, option_c: e.target.value })} required />
+            <Input label="Option D" value={mcqForm.option_d} onChange={e => setMcqForm({ ...mcqForm, option_d: e.target.value })} required />
           </div>
-
           <div className="grid grid-cols-3 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Correct Option</label>
-              <select
-                value={mcqForm.correct_option}
-                onChange={(e) => setMcqForm({ ...mcqForm, correct_option: e.target.value })}
-                className="input"
-              >
-                <option value="a">Option A</option>
-                <option value="b">Option B</option>
-                <option value="c">Option C</option>
-                <option value="d">Option D</option>
+              <select value={mcqForm.correct_option} onChange={e => setMcqForm({ ...mcqForm, correct_option: e.target.value })} className="input">
+                <option value="a">Option A</option><option value="b">Option B</option><option value="c">Option C</option><option value="d">Option D</option>
               </select>
             </div>
-
-            <Input
-              label="Marks"
-              type="number"
-              value={mcqForm.marks}
-              onChange={(e) => setMcqForm({ ...mcqForm, marks: parseInt(e.target.value) })}
-              min="1"
-              max="100"
-              required
-            />
-
+            <Input label="Marks" type="number" value={mcqForm.marks} onChange={e => setMcqForm({ ...mcqForm, marks: parseInt(e.target.value) })} min="1" required />
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Difficulty</label>
-              <select
-                value={mcqForm.difficulty}
-                onChange={(e) => setMcqForm({ ...mcqForm, difficulty: e.target.value })}
-                className="input"
-              >
-                <option value="easy">Easy</option>
-                <option value="medium">Medium</option>
-                <option value="hard">Hard</option>
+              <select value={mcqForm.difficulty} onChange={e => setMcqForm({ ...mcqForm, difficulty: e.target.value })} className="input">
+                <option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
               </select>
             </div>
           </div>
-
+          <SectionSelect value={mcqForm.section_id} onChange={e => setMcqForm({ ...mcqForm, section_id: e.target.value })} />
           <div className="flex space-x-3 pt-4">
             <Button type="submit" fullWidth>Add Question</Button>
-            <Button 
-              type="button" 
-              variant="outline" 
-              fullWidth 
-              onClick={() => setShowMCQModal(false)}
-            >
-              Cancel
-            </Button>
+            <Button type="button" variant="outline" fullWidth onClick={() => setShowMCQModal(false)}>Cancel</Button>
           </div>
         </form>
       </Modal>
 
       {/* Coding Modal */}
-      <Modal
-        isOpen={showCodingModal}
-        onClose={() => setShowCodingModal(false)}
-        title="Add Coding Question"
-        size="xl"
-      >
+      <Modal isOpen={showCodingModal} onClose={() => setShowCodingModal(false)} title="Add Coding Question" size="xl">
         <form onSubmit={handleCreateCoding} className="space-y-4">
-          {/* Question Text */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Question Text</label>
-            <textarea
-              value={codingForm.question_text}
-              onChange={(e) => setCodingForm({ ...codingForm, question_text: e.target.value })}
-              className="input"
-              rows="3"
-              placeholder="Describe the coding problem..."
-              required
-            />
+            <textarea value={codingForm.question_text} onChange={e => setCodingForm({ ...codingForm, question_text: e.target.value })} className="input" rows="3" placeholder="Describe the coding problem..." required />
           </div>
-
-          {/* Marks and Difficulty */}
           <div className="grid grid-cols-2 gap-4">
-            <Input
-              label="Marks"
-              type="number"
-              value={codingForm.marks}
-              onChange={(e) => setCodingForm({ ...codingForm, marks: parseInt(e.target.value) })}
-              min="1"
-              max="100"
-              required
-            />
-
+            <Input label="Marks" type="number" value={codingForm.marks} onChange={e => setCodingForm({ ...codingForm, marks: parseInt(e.target.value) })} min="1" required />
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Difficulty</label>
-              <select
-                value={codingForm.difficulty}
-                onChange={(e) => setCodingForm({ ...codingForm, difficulty: e.target.value })}
-                className="input"
-              >
-                <option value="easy">Easy</option>
-                <option value="medium">Medium</option>
-                <option value="hard">Hard</option>
+              <select value={codingForm.difficulty} onChange={e => setCodingForm({ ...codingForm, difficulty: e.target.value })} className="input">
+                <option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
               </select>
             </div>
           </div>
-
-          {/* Language Selection */}
+          <SectionSelect value={codingForm.section_id} onChange={e => setCodingForm({ ...codingForm, section_id: e.target.value })} />
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Supported Languages * (Select at least one)
-            </label>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Supported Languages * (select at least one)</label>
             <div className="grid grid-cols-5 gap-2">
               {AVAILABLE_LANGUAGES.map((lang) => {
                 const isSelected = (codingForm.supported_languages || []).includes(lang.value);
                 return (
-                  <button
-                    key={lang.value}
-                    type="button"
-                    onClick={() => toggleLanguage(lang.value)}
-                    className={`
-                      px-3 py-2 rounded-lg border-2 text-sm font-medium transition-all
-                      ${
-                        isSelected
-                          ? 'border-primary-500 bg-primary-50 text-primary-700'
-                          : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
-                      }
-                    `}
-                  >
-                    <div className="text-center">
-                      <div className="text-xs font-bold">{lang.icon}</div>
-                      <div className="text-xs">{lang.label}</div>
-                    </div>
+                  <button key={lang.value} type="button" onClick={() => toggleLanguage(lang.value)}
+                    className={`px-3 py-2 rounded-lg border-2 text-sm font-medium transition-all ${isSelected ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'}`}>
+                    <div className="text-center"><div className="text-xs font-bold">{lang.icon}</div><div className="text-xs">{lang.label}</div></div>
                   </button>
                 );
               })}
             </div>
-            {codingForm.supported_languages && codingForm.supported_languages.length === 0 && (
-              <p className="mt-1 text-sm text-red-600">Please select at least one language</p>
-            )}
           </div>
-
-          {/* Code Editors Per Language (Template + Driver) */}
           {codingForm.supported_languages && codingForm.supported_languages.length > 0 && (
             <div className="space-y-3">
-              {/* Language Tabs */}
               <div className="flex space-x-1 border-b border-gray-200">
-                {codingForm.supported_languages.map((langValue) => {
-                  const lang = AVAILABLE_LANGUAGES.find(l => l.value === langValue);
-                  const isActive = activeLanguageTab === langValue;
+                {codingForm.supported_languages.map((lv) => {
+                  const lang = AVAILABLE_LANGUAGES.find(l => l.value === lv);
                   return (
-                    <button
-                      key={langValue}
-                      type="button"
-                      onClick={() => setActiveLanguageTab(langValue)}
-                      className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
-                        isActive
-                          ? 'bg-white text-primary-600 border-b-2 border-primary-600'
-                          : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
+                    <button key={lv} type="button" onClick={() => setActiveLanguageTab(lv)}
+                      className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${activeLanguageTab === lv ? 'bg-white text-primary-600 border-b-2 border-primary-600' : 'text-gray-600 hover:text-gray-900'}`}>
                       {lang.icon} {lang.label}
                     </button>
                   );
                 })}
               </div>
-
-              {/* Editors for Active Language */}
               {activeLanguageTab && (() => {
                 const lang = AVAILABLE_LANGUAGES.find(l => l.value === activeLanguageTab);
                 return (
                   <div className="space-y-3">
-                    {/* Template Code (shown to candidate) */}
                     <div className="border border-gray-200 rounded-lg p-3 bg-gray-50">
                       <div className="mb-2 flex justify-between items-center">
-                        <span className="text-xs font-semibold text-gray-700">
-                          📄 Template Code <span className="font-normal text-gray-500">(shown to candidate)</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateInitialCode(activeLanguageTab, lang.starter)}
-                          className="text-xs text-primary-600 hover:text-primary-700"
-                        >
-                          Reset to default
-                        </button>
+                        <span className="text-xs font-semibold text-gray-700">Template Code <span className="font-normal text-gray-500">(shown to candidate)</span></span>
+                        <button type="button" onClick={() => updateInitialCode(activeLanguageTab, lang.starter)} className="text-xs text-primary-600">Reset</button>
                       </div>
-                      <textarea
-                        value={codingForm.initial_codes[activeLanguageTab] || ''}
-                        onChange={(e) => updateInitialCode(activeLanguageTab, e.target.value)}
-                        className="input font-mono text-sm"
-                        rows="8"
-                        placeholder="Function signature/template shown to candidate..."
-                        style={{ fontFamily: 'monospace', fontSize: '13px' }}
-                      />
+                      <textarea value={codingForm.initial_codes[activeLanguageTab] || ''} onChange={e => updateInitialCode(activeLanguageTab, e.target.value)} className="input font-mono text-sm" rows="8" style={{ fontFamily: 'monospace', fontSize: '13px' }} />
                     </div>
-
-                    {/* Driver Code (hidden from candidate) */}
                     <div className="border border-orange-200 rounded-lg p-3 bg-orange-50">
                       <div className="mb-2 flex justify-between items-center">
-                        <span className="text-xs font-semibold text-orange-700">
-                          ⚙️ Driver Code <span className="font-normal text-orange-600">(hidden — calls function, prints result)</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateDriverCode(activeLanguageTab, lang.driver || '')}
-                          className="text-xs text-orange-600 hover:text-orange-700"
-                        >
-                          Reset to default
-                        </button>
+                        <span className="text-xs font-semibold text-orange-700">Driver Code <span className="font-normal text-orange-600">(hidden — calls function, prints result)</span></span>
+                        <button type="button" onClick={() => updateDriverCode(activeLanguageTab, lang.driver || '')} className="text-xs text-orange-600">Reset</button>
                       </div>
-                      <textarea
-                        value={codingForm.initial_codes[`_driver_${activeLanguageTab}`] || ''}
-                        onChange={(e) => updateDriverCode(activeLanguageTab, e.target.value)}
-                        className="w-full border border-orange-300 rounded-lg p-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
-                        rows="8"
-                        placeholder={
-                          activeLanguageTab === 'java' || activeLanguageTab === 'cpp'
-                            ? 'Leave empty for Java/C++ — use __INPUT__ in the template above instead'
-                            : 'Driver code that calls your function and prints result...'
-                        }
-                        style={{ fontFamily: 'monospace', fontSize: '13px' }}
-                      />
+                      <textarea value={codingForm.initial_codes[`_driver_${activeLanguageTab}`] || ''} onChange={e => updateDriverCode(activeLanguageTab, e.target.value)} className="w-full border border-orange-300 rounded-lg p-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white" rows="8" style={{ fontFamily: 'monospace', fontSize: '13px' }} />
                     </div>
                   </div>
                 );
               })()}
             </div>
           )}
-
-          {/* Test Cases */}
           <div>
             <div className="flex justify-between items-center mb-2">
               <label className="block text-sm font-medium text-gray-700">Test Cases *</label>
-              <button
-                type="button"
-                onClick={addTestCase}
-                className="text-sm text-primary-600 hover:text-primary-700"
-              >
-                + Add Test Case
-              </button>
+              <button type="button" onClick={addTestCase} className="text-sm text-primary-600 hover:text-primary-700">+ Add Test Case</button>
             </div>
-
             {codingForm.test_cases.map((tc, index) => (
               <div key={index} className="border border-gray-200 rounded-lg p-4 mb-3">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-sm font-medium text-gray-700">Test Case {index + 1}</span>
-                  {codingForm.test_cases.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeTestCase(index)}
-                      className="text-sm text-red-600 hover:text-red-700"
-                    >
-                      Remove
-                    </button>
-                  )}
+                  {codingForm.test_cases.length > 1 && <button type="button" onClick={() => removeTestCase(index)} className="text-sm text-red-600">Remove</button>}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <Input
-                    label="Input"
-                    value={tc.input}
-                    onChange={(e) => {
-                      const newTestCases = [...codingForm.test_cases];
-                      newTestCases[index].input = e.target.value;
-                      setCodingForm({ ...codingForm, test_cases: newTestCases });
-                    }}
-                    placeholder="e.g., [1, 2, 3]"
-                    required
-                  />
-                  <Input
-                    label="Expected Output"
-                    value={tc.expected_output}
-                    onChange={(e) => {
-                      const newTestCases = [...codingForm.test_cases];
-                      newTestCases[index].expected_output = e.target.value;
-                      setCodingForm({ ...codingForm, test_cases: newTestCases });
-                    }}
-                    placeholder="e.g., 6"
-                    required
-                  />
+                  <Input label="Input" value={tc.input} onChange={e => { const t=[...codingForm.test_cases]; t[index].input=e.target.value; setCodingForm({...codingForm,test_cases:t}); }} placeholder="e.g., [1,2,3]" required />
+                  <Input label="Expected Output" value={tc.expected_output} onChange={e => { const t=[...codingForm.test_cases]; t[index].expected_output=e.target.value; setCodingForm({...codingForm,test_cases:t}); }} placeholder="e.g., 6" required />
                 </div>
               </div>
             ))}
           </div>
-
-          {/* Submit Buttons */}
           <div className="flex space-x-3 pt-4">
             <Button type="submit" fullWidth>Add Question</Button>
-            <Button 
-              type="button" 
-              variant="outline" 
-              fullWidth 
-              onClick={() => {
-                setShowCodingModal(false);
-                resetCodingForm();
-              }}
-            >
-              Cancel
-            </Button>
+            <Button type="button" variant="outline" fullWidth onClick={() => { setShowCodingModal(false); resetCodingForm(); }}>Cancel</Button>
           </div>
         </form>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={showDeleteModal}
-        onClose={() => setShowDeleteModal(false)}
-        title="Confirm Delete"
-        size="sm"
-      >
+      {/* Delete Question Modal */}
+      <Modal isOpen={showDeleteModal} onClose={() => setShowDeleteModal(false)} title="Confirm Delete" size="sm">
         <div className="space-y-4">
-          <p className="text-gray-600">
-            Are you sure you want to delete this question? This action cannot be undone.
-          </p>
+          <p className="text-gray-600">Are you sure you want to delete this question? This cannot be undone.</p>
           <div className="flex space-x-3">
-            <Button variant="danger" fullWidth onClick={handleDeleteQuestion}>
-              Delete
-            </Button>
-            <Button 
-              variant="outline" 
-              fullWidth 
-              onClick={() => setShowDeleteModal(false)}
-            >
-              Cancel
-            </Button>
+            <Button variant="danger" fullWidth onClick={handleDeleteQuestion}>Delete</Button>
+            <Button variant="outline" fullWidth onClick={() => setShowDeleteModal(false)}>Cancel</Button>
           </div>
         </div>
       </Modal>

@@ -12,6 +12,14 @@ class AuthService {
    * Register a new user
    */
   static async register({ email, password, full_name, role, phone, organization }) {
+    // Hard backstop: public registration can never create admin/recruiter accounts.
+    // Those must be created via the admin user-management panel.
+    const allowedPublicRoles = ['candidate'];
+    const requestedRole = role || 'candidate';
+    if (!allowedPublicRoles.includes(requestedRole)) {
+      throw new Error('Admin and recruiter accounts must be created by an administrator.');
+    }
+
     // Check if email already exists
     const existingUser = await User.findByEmail(email);
     if (existingUser) {

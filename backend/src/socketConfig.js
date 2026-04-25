@@ -10,7 +10,7 @@ const { validateToken } = require('./services/mobileCameraTokens');
 function initializeSocket(server) {
   const io = socketIO(server, {
     cors: {
-      origin: process.env.CLIENT_URL || 'http://localhost:5173',
+      origin: process.env.FRONTEND_URL || 'http://localhost:5173',
       methods: ['GET', 'POST'],
       credentials: true,
     },

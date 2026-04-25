@@ -36,8 +36,8 @@ const registerValidation = [
   
   body('role')
     .optional()
-    .isIn(['admin', 'recruiter', 'candidate'])
-    .withMessage('Role must be either admin, recruiter, or candidate'),
+    .isIn(['candidate'])
+    .withMessage('Public registration only allows the candidate role. Admin and recruiter accounts must be created by an administrator.'),
   
   body('phone')
     .optional({ checkFalsy: true })
