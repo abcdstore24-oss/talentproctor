@@ -114,9 +114,11 @@ const ExamInterface = () => {
       if (examData.assignment.started_at && examData.test.duration_minutes) {
         const startTime = new Date(examData.assignment.started_at);
         const durationMs = examData.test.duration_minutes * 60 * 1000;
-        const endTime = new Date(startTime.getTime() + durationMs);
+        const personalEnd = new Date(startTime.getTime() + durationMs);
+        const testWindowEnd = new Date(examData.test.end_time);
+        const effectiveEnd = personalEnd < testWindowEnd ? personalEnd : testWindowEnd;
         const now = new Date();
-        const remaining = Math.max(0, Math.floor((endTime - now) / 1000));
+        const remaining = Math.max(0, Math.floor((effectiveEnd - now) / 1000));
         setTimeRemaining(remaining);
 
         // Start timer
@@ -229,7 +231,7 @@ const ExamInterface = () => {
           count: null,
           severity: 'critical',
         });
-        setTimeout(() => handleSubmit(true), 2000);
+        setTimeout(() => handleAutoSubmit(), 2000);
       }
 
       console.log(`📊 Proctoring event logged: ${eventType}`);

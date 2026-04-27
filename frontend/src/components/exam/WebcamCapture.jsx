@@ -1,90 +1,150 @@
-import { useEffect, useRef, useState } from 'react';
+/**
+ * WebcamCapture.jsx
+ * Hidden background component — starts webcam, takes a JPEG snapshot
+ * every `captureInterval` ms, and uploads it to /api/monitoring/snapshot.
+ *
+ * No visible UI. The live-video overlay is handled separately by WebcamPreview.
+ *
+ * Props:
+ *   testId          – current test id (from useParams)
+ *   captureInterval – ms between snapshots, default 30000
+ *   enabled         – false → stop stream immediately
+ *   onReady         – called once when stream is live
+ *   stopRef         – ref.current is set to a stop() fn for instant shutdown
+ */
 
-const WebcamPreview = ({ enabled = true, stopRef }) => {
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const [isActive, setIsActive] = useState(false);
-  const [error, setError] = useState(null);
+import { useEffect, useRef } from 'react';
+import axios from '../../api/axiosConfig';
 
-  // ✅ FIX: Dedicated cleanup helper
-  const stopStream = () => {
+const WebcamCapture = ({
+  testId,
+  captureInterval = 30000,
+  enabled = true,
+  onReady,
+  stopRef,
+}) => {
+  const videoRef    = useRef(null);
+  const canvasRef   = useRef(null);
+  const streamRef   = useRef(null);
+  const intervalRef = useRef(null);
+
+  // ── Cleanup helper ──────────────────────────────────────────────────────────
+  const stopEverything = () => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setIsActive(false);
   };
 
-  // Expose stopStream via ref for instant camera shutdown
+  // Expose stop handle so ExamInterface can kill the stream instantly on submit
   useEffect(() => {
-    if (stopRef) stopRef.current = stopStream;
+    if (stopRef) stopRef.current = stopEverything;
   });
 
+  // ── Main effect — start / stop based on `enabled` ──────────────────────────
   useEffect(() => {
     if (!enabled) {
-      stopStream();
+      stopEverything();
       return;
     }
 
-    const initializeWebcam = async () => {
+    let cancelled = false;
+
+    const start = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 240 }, height: { ideal: 180 } },
+          video: { width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false,
         });
+
+        if (cancelled) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
 
         streamRef.current = stream;
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.onloadedmetadata = () => {
-            videoRef.current.play();
-            setIsActive(true);
-            setError(null);
+            if (cancelled) return;
+            videoRef.current.play().catch(() => {});
+            if (onReady) onReady();
+
+            // Begin periodic snapshots after stream is live
+            intervalRef.current = setInterval(uploadSnapshot, captureInterval);
           };
         }
       } catch (err) {
-        console.error('Webcam preview error:', err);
-        setError('Webcam denied');
-        setIsActive(false);
+        // Camera denied or unavailable — log quietly, don't crash
+        console.warn('WebcamCapture: camera unavailable:', err.message);
       }
     };
 
-    initializeWebcam();
+    // ── Snapshot capture & upload ─────────────────────────────────────────────
+    const uploadSnapshot = () => {
+      const video  = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || !streamRef.current) return;
 
-    // ✅ FIX: Always stop stream on unmount or when enabled changes
-    return () => stopStream();
-  }, [enabled]);
+      const w = video.videoWidth  || 640;
+      const h = video.videoHeight || 480;
+      canvas.width  = w;
+      canvas.height = h;
 
-  if (!enabled) return null;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, w, h);
 
+      canvas.toBlob(async (blob) => {
+        if (!blob || cancelled) return;
+        try {
+          const formData = new FormData();
+          formData.append('snapshot', blob, `snap_${Date.now()}.jpg`);
+          formData.append('testId', testId);
+          await axios.post('/monitoring/snapshot', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            timeout: 15000,
+          });
+        } catch (uploadErr) {
+          // Don't throw — a failed snapshot shouldn't break anything
+          console.warn('WebcamCapture: snapshot upload failed:', uploadErr.message);
+        }
+      }, 'image/jpeg', 0.75);
+    };
+
+    start();
+
+    return () => {
+      cancelled = true;
+      stopEverything();
+    };
+  }, [enabled]); // re-run only when enabled changes
+
+  // Invisible elements — rendering nothing visible
   return (
-    <div className="hidden md:block fixed bottom-4 right-4 z-30 w-40 h-32 bg-gray-900 rounded-lg shadow-2xl border-2 border-green-500 overflow-hidden">
-      <div className="absolute top-0 left-0 right-0 bg-black bg-opacity-70 text-white px-2 py-1 flex items-center justify-between z-10">
-        <span className="text-xs font-semibold flex items-center">
-          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${isActive ? 'bg-green-400 animate-pulse' : 'bg-red-400'}`}></span>
-          Webcam
-        </span>
-      </div>
-
-      {error ? (
-        <div className="flex items-center justify-center h-full text-center px-2">
-          <p className="text-xs text-red-400">❌ {error}</p>
-        </div>
-      ) : (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className="w-full h-full object-cover"
-        />
-      )}
-    </div>
+    <>
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        style={{ display: 'none' }}
+        aria-hidden="true"
+      />
+      <canvas
+        ref={canvasRef}
+        style={{ display: 'none' }}
+        aria-hidden="true"
+      />
+    </>
   );
 };
 
-export default WebcamPreview;
+export default WebcamCapture;

@@ -60,6 +60,20 @@ const authLimiter = rateLimit({
   },
 });
 
+// Monitoring limiter — proctoring events / snapshots
+// 60 events per minute per IP is generous for legitimate use,
+// but blocks a candidate trying to flood the logs table
+const monitoringLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many monitoring events. Please slow down.',
+  },
+});
+
 app.use(globalLimiter);
 
 
@@ -117,7 +131,7 @@ app.use('/api', require('./routes/candidateRoutes'));
 app.use('/api/exam', require('./routes/examRoutes'));
 
 // Monitoring Routes
-app.use('/api/monitoring', require('./routes/monitoringRoutes'));
+app.use('/api/monitoring', monitoringLimiter, require('./routes/monitoringRoutes'));
 
 // Report Routes
 app.use('/api/reports', require('./routes/reportsRoutes'));

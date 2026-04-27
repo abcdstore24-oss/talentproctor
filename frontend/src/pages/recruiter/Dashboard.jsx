@@ -44,6 +44,7 @@ const RecruiterDashboard = () => {
   const [formData, setFormData] = useState({
     title: '',
     duration_minutes: 60,
+    questions_per_candidate: '',  
     start_time: '',
     end_time: '',
     enable_webcam: true,
@@ -262,6 +263,7 @@ const RecruiterDashboard = () => {
     setFormData({
       title: test.title,
       duration_minutes: test.duration_minutes,
+      questions_per_candidate: test.questions_per_candidate ?? '',
       start_time: test.start_time?.slice(0, 16) || '',
       end_time: test.end_time?.slice(0, 16) || '',
       enable_webcam: test.enable_webcam,
@@ -291,6 +293,7 @@ const RecruiterDashboard = () => {
     setFormData({
       title: '',
       duration_minutes: 60,
+      questions_per_candidate: '',
       start_time: '',
       end_time: '',
       enable_webcam: true,
@@ -611,6 +614,26 @@ const RecruiterDashboard = () => {
             required
           />
           
+          <div>
+            <Input
+              label="Questions per Candidate (optional)"
+              type="number"
+              value={formData.questions_per_candidate}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  questions_per_candidate: e.target.value === '' ? '' : parseInt(e.target.value),
+                })
+              }
+              min="1"
+              placeholder="Leave blank = show all questions"
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              Only applies to tests <strong>without sections</strong>. For section-based tests,
+              set "questions to pick" per section in the question editor instead.
+            </p>
+          </div>
+
           <Input
             label="Start Time"
             type="datetime-local"

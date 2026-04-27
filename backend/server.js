@@ -4,18 +4,40 @@
  */
 
 require('dotenv').config();
-const http = require('http');  // ← ADD for Socket.io
+
+// Guard: crash immediately if critical env vars are missing
+// so tokens are never signed with the string "undefined"
+const REQUIRED_ENV = ['JWT_SECRET', 'JWT_REFRESH_SECRET', 'DB_PASSWORD'];
+const missingEnv = REQUIRED_ENV.filter((k) => !process.env[k]);
+if (missingEnv.length > 0) {
+  console.error(`❌ Missing required environment variables: ${missingEnv.join(', ')}`);
+  console.error('   Create a .env file based on .env.example and restart.');
+  process.exit(1);
+}
+
+const http = require('http');
 const app = require('./src/app');
 const { testDatabaseConnection } = require('./src/config/database');
 const initializeSocket = require('./src/socketConfig');  // ← ADD
+const { checkDockerAvailable } = require('./src/services/codeExecutor');
 
 const PORT = process.env.PORT || 5000;
 
 // Test database connection before starting server
 testDatabaseConnection()
-  .then(() => {
+  .then(async () => {
+    // Warn loudly if Docker is unavailable — coding questions will score 0 silently otherwise
+    const dockerOk = await checkDockerAvailable();
+    if (!dockerOk) {
+      console.warn('⚠️  WARNING: Docker is not available or not running.');
+      console.warn('   Coding questions will NOT be evaluated until Docker is started.');
+      console.warn('   All coding submissions will score 0 until this is resolved.');
+    } else {
+      console.log('🐳 Docker: Available');
+    }
+
     // Create HTTP server (needed for Socket.io)
-    const server = http.createServer(app);  // ← CHANGED from app.listen()
+    const server = http.createServer(app);
 
     // Initialize Socket.io
     const io = initializeSocket(server);  // ← ADD

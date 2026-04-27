@@ -10,7 +10,7 @@ const Answer = require('../models/Answer');
 const Section = require('../models/Section');
 const CandidateQuestion = require('../models/CandidateQuestion');
 const { createToken } = require('../services/mobileCameraTokens');
-const { runAgainstTestCases } = require('../services/codeExecutor');
+const { runAgainstTestCases, checkDockerAvailable } = require('../services/codeExecutor');
 
 class ExamController {
   /**
@@ -536,6 +536,16 @@ class ExamController {
           // Auto-evaluate coding via Docker executor
           // Skip if candidate didn't write any code or didn't select a language
           if (!answer.code_answer || !answer.selected_language) continue;
+
+          // Guard: if Docker went down between startup and submit, fail loudly
+          // rather than silently giving 0 marks for correctly written code
+          const dockerUp = await checkDockerAvailable();
+          if (!dockerUp) {
+            return res.status(503).json({
+              success: false,
+              message: 'Code evaluation service is temporarily unavailable. Please try submitting again in a moment.',
+            });
+          }
 
           // Skip if no test cases defined for this question
           const testCases = question.test_cases;

@@ -79,10 +79,9 @@ export const saveAnswer = async (testId, questionId, answerData) => {
  * ✅ NEW: Submit test
  */
 export const submitTest = async (testId) => {
-  const response = await axios.post('/exam/submit', { testId });
+  const response = await axios.post('/exam/submit', { testId }, { timeout: 60000 });
   return response.data;
 };
-
 /**
  * Run code against visible test cases ("Run Code" button)
  */
@@ -92,7 +91,7 @@ export const runCode = async (questionId, code, language, testId) => {
     code,
     language,
     testId,
-  });
+  }, { timeout: 30000 });
   return response.data;
 };
 
@@ -105,7 +104,7 @@ export const gradeCode = async (questionId, code, language, testId) => {
     code,
     language,
     testId,
-  });
+  }, { timeout: 30000 });
   return response.data;
 };
 
