@@ -1,89 +1,105 @@
 /**
  * Modal Component
- * Reusable modal dialog
+ * Reusable modal dialog.
+ * className → inline styles. Escape key + scroll lock logic unchanged.
  */
 
 import { useEffect } from 'react';
-import Button from './Button';
 
-const Modal = ({ 
-  isOpen, 
-  onClose, 
-  title, 
+const Modal = ({
+  isOpen,
+  onClose,
+  title,
   children,
-  size = 'md', // sm, md, lg, xl
-  showCloseButton = true 
+  size = 'md',
+  showCloseButton = true,
 }) => {
-  // Close on escape key
+  /* ── Escape to close — identical to original ──────────────────────────────── */
   useEffect(() => {
-    const handleEscape = (e) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-
+    const handleEscape = (e) => { if (e.key === 'Escape' && isOpen) onClose(); };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
   }, [isOpen, onClose]);
 
-  // Prevent body scroll when modal is open
+  /* ── Body scroll lock — identical to original ─────────────────────────────── */
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
+    document.body.style.overflow = isOpen ? 'hidden' : 'unset';
+    return () => { document.body.style.overflow = 'unset'; };
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const sizeClasses = {
-    sm: 'max-w-md',
-    md: 'max-w-lg',
-    lg: 'max-w-2xl',
-    xl: 'max-w-4xl',
-  };
+  const maxWidths = { sm: 448, md: 512, lg: 672, xl: 896 };
+  const maxW = maxWidths[size] || 512;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
+    <div style={{ position: 'fixed', inset: 0, zIndex: 50, overflowY: 'auto' }}>
       {/* Backdrop */}
-      <div 
-        className="fixed inset-0 bg-black bg-opacity-50 transition-opacity"
+      <div
         onClick={onClose}
-      ></div>
+        style={{
+          position: 'fixed', inset: 0,
+          background: 'rgba(0,0,0,0.6)',
+          backdropFilter: 'blur(4px)',
+          animation: 'modal-fade 0.2s both',
+        }}
+      />
 
-      {/* Modal */}
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <div 
-          className={`relative w-full ${sizeClasses[size]} bg-white rounded-lg shadow-xl transform transition-all`}
+      {/* Centering wrapper */}
+      <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+        <div
           onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'relative',
+            width: '100%', maxWidth: maxW,
+            background: 'var(--card-bg)',
+            border: '1px solid var(--border-2)',
+            borderRadius: 18,
+            boxShadow: 'var(--shadow-xl)',
+            animation: 'modal-pop 0.25s cubic-bezier(0.16,1,0.3,1)',
+          }}
         >
           {/* Header */}
-          <div className="flex items-center justify-between p-6 border-b border-gray-200">
-            <h3 className="text-xl font-semibold text-gray-900">
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '20px 24px',
+            borderBottom: '1px solid var(--border-1)',
+          }}>
+            <h3 style={{
+              fontFamily: 'Syne, sans-serif', fontSize: 17, fontWeight: 700,
+              color: 'var(--text-1)', letterSpacing: '-0.01em',
+            }}>
               {title}
             </h3>
             {showCloseButton && (
               <button
                 onClick={onClose}
-                className="text-gray-400 hover:text-gray-600 transition-colors"
+                style={{
+                  background: 'var(--s3)', border: '1px solid var(--border-2)',
+                  borderRadius: 8, padding: 6, cursor: 'pointer',
+                  color: 'var(--text-2)', display: 'flex', transition: 'all 0.15s',
+                }}
+                onMouseEnter={e => { e.currentTarget.style.background = 'var(--s4)'; e.currentTarget.style.color = 'var(--text-1)'; }}
+                onMouseLeave={e => { e.currentTarget.style.background = 'var(--s3)'; e.currentTarget.style.color = 'var(--text-2)'; }}
               >
-                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
                 </svg>
               </button>
             )}
           </div>
 
           {/* Body */}
-          <div className="p-6">
+          <div style={{ padding: '20px 24px' }}>
             {children}
           </div>
         </div>
       </div>
+
+      <style>{`
+        @keyframes modal-fade { from{opacity:0} to{opacity:1} }
+        @keyframes modal-pop  { from{opacity:0;transform:scale(0.96)} to{opacity:1;transform:scale(1)} }
+      `}</style>
     </div>
   );
 };

@@ -1,335 +1,239 @@
 /**
  * MonitoringPanel Component
- * Real-time monitoring panel for recruiters
+ * Real-time monitoring panel for recruiters.
+ * className → inline styles. Button/Alert replaced inline. All logic unchanged.
  */
 
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSocket } from '../../context/SocketContext';
 import * as monitoringApi from '../../api/monitoringApi';
-import Button from '../common/Button';
-import Alert from '../common/Alert';
 
+/* ─── Inline Alert ───────────────────────────────────────── */
+function Alert({ type, message, onClose }) {
+  const isErr = type === 'error';
+  const isOk  = type === 'success';
+  const color = isErr ? '#FCA5A5' : isOk ? '#34D399' : '#818CF8';
+  const bg    = isErr ? 'rgba(239,68,68,0.08)' : isOk ? 'rgba(16,185,129,0.08)' : 'rgba(99,102,241,0.08)';
+  const border = isErr ? 'rgba(239,68,68,0.25)' : isOk ? 'rgba(16,185,129,0.25)' : 'rgba(99,102,241,0.25)';
+  return (
+    <div style={{ padding: '10px 14px', borderRadius: 10, background: bg, border: `1px solid ${border}`, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+      <span style={{ fontSize: 13, color, flex: 1, lineHeight: 1.5 }}>{message}</span>
+      {onClose && <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color, fontSize: 16, lineHeight: 1 }}>×</button>}
+    </div>
+  );
+}
+
+/* ─── Inline Button ──────────────────────────────────────── */
+function Btn({ onClick, children, variant = 'outline', small }) {
+  const pad = small ? '5px 12px' : '8px 16px';
+  const base = {
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    padding: pad, borderRadius: 9, cursor: 'pointer', fontSize: 13, fontWeight: 600,
+    fontFamily: 'DM Sans, sans-serif', transition: 'all 0.15s', whiteSpace: 'nowrap',
+  };
+  if (variant === 'link') {
+    return <button onClick={onClick} style={{ ...base, background: 'none', border: 'none', color: 'var(--brand)', padding: '4px 0' }}
+      onMouseEnter={e => e.currentTarget.style.color = 'var(--brand-light)'}
+      onMouseLeave={e => e.currentTarget.style.color = 'var(--brand)'}
+    >{children}</button>;
+  }
+  return <button onClick={onClick} style={{ ...base, background: 'var(--s3)', border: '1px solid var(--border-2)', color: 'var(--text-1)' }}
+    onMouseEnter={e => { e.currentTarget.style.background = 'var(--s4)'; e.currentTarget.style.borderColor = 'var(--border-3)'; }}
+    onMouseLeave={e => { e.currentTarget.style.background = 'var(--s3)'; e.currentTarget.style.borderColor = 'var(--border-2)'; }}
+  >{children}</button>;
+}
+
+/* ─── Severity helpers — identical to original logic ─────── */
+const getSeverityStyle = (severity) => {
+  const m = {
+    critical: { color: '#FCA5A5', bg: 'rgba(239,68,68,0.10)', border: 'rgba(239,68,68,0.25)'   },
+    high:     { color: '#FED7AA', bg: 'rgba(249,115,22,0.10)', border: 'rgba(249,115,22,0.25)' },
+    medium:   { color: '#FEF08A', bg: 'rgba(234,179,8,0.10)',  border: 'rgba(234,179,8,0.25)'  },
+    low:      { color: '#C7D2FE', bg: 'rgba(99,102,241,0.10)', border: 'rgba(99,102,241,0.25)' },
+  };
+  return m[severity] || { color: 'var(--text-2)', bg: 'var(--s3)', border: 'var(--border-1)' };
+};
+
+const getEventIcon = (eventType) => {
+  const m = { tab_switch: '🔄', window_blur: '👁️', copy_attempt: '📋', paste_attempt: '📌', webcam_snapshot: '📸', suspicious_activity: '🚨' };
+  return m[eventType] || '📊';
+};
+
+const getSeverityLeftColor = (severity) => {
+  const m = { critical: '#dc2626', high: '#ea580c', medium: '#ca8a04', low: '#3b82f6' };
+  return m[severity] || 'var(--border-2)';
+};
+
+/* ─── MAIN COMPONENT ─────────────────────────────────────── */
 const MonitoringPanel = ({ testId }) => {
   const { socket, connected, joinTestRoom, leaveTestRoom, on, off } = useSocket();
+  const navigate = useNavigate();
 
-  const [activeCandidates, setActiveCandidates] = useState([]);
-  const [recentEvents, setRecentEvents] = useState([]);
-  const [stats, setStats] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [alert, setAlert] = useState(null);
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const [secondaryCameraFeeds, setSecondaryCameraFeeds] = useState({}); // assignmentId → { frame, status, candidateName }
+  const [activeCandidates,    setActiveCandidates]    = useState([]);
+  const [recentEvents,        setRecentEvents]        = useState([]);
+  const [stats,               setStats]               = useState([]);
+  const [loading,             setLoading]             = useState(true);
+  const [alert,               setAlert]               = useState(null);
+  const [autoRefresh,         setAutoRefresh]         = useState(true);
+  const [secondaryCameraFeeds,setSecondaryCameraFeeds]= useState({});
 
-  // Join test room on mount
+  /* ── Join test room — identical to original ─────────────────────────────── */
   useEffect(() => {
-    if (connected && testId) {
-      joinTestRoom(testId);
-      loadMonitoringData();
-    }
-
-    return () => {
-      if (testId) {
-        leaveTestRoom(testId);
-      }
-    };
+    if (connected && testId) { joinTestRoom(testId); loadMonitoringData(); }
+    return () => { if (testId) leaveTestRoom(testId); };
   }, [connected, testId]);
 
-  // Load monitoring data
+  /* ── Load data — identical to original ─────────────────────────────────── */
   const loadMonitoringData = async () => {
     try {
-
-      // Get live candidates
-      const liveResponse = await monitoringApi.getLiveMonitoring(testId);
+      const liveResponse  = await monitoringApi.getLiveMonitoring(testId);
       setActiveCandidates(liveResponse.data.activeCandidates || []);
-
-      // Get test stats
       const statsResponse = await monitoringApi.getTestMonitoring(testId);
       setStats(statsResponse.data.candidates || []);
-
     } catch (error) {
       console.error('Load monitoring data error:', error);
-      setAlert({
-        type: 'error',
-        message: 'Failed to load monitoring data',
-      });
-    } finally {
-      setLoading(false);
-    }
+      setAlert({ type: 'error', message: 'Failed to load monitoring data' });
+    } finally { setLoading(false); }
   };
 
-  // Listen for real-time events
+  /* ── Socket events — identical to original ──────────────────────────────── */
   useEffect(() => {
     if (!socket) return;
 
-    const handleSecondaryFrame = (data) => {
-      const { assignmentId, frame, candidateId } = data;
-      setSecondaryCameraFeeds(prev => ({
-        ...prev,
-        [assignmentId]: { ...prev[assignmentId], frame, lastUpdate: new Date() },
-      }));
+    const handleSecondaryFrame  = (data) => {
+      const { assignmentId, frame } = data;
+      setSecondaryCameraFeeds(prev => ({ ...prev, [assignmentId]: { ...prev[assignmentId], frame, lastUpdate: new Date() } }));
     };
-
     const handleSecondaryStatus = (data) => {
-      const { assignmentId, candidateId, status } = data;
-      // Find candidate name from stats
-      setSecondaryCameraFeeds(prev => ({
-        ...prev,
-        [assignmentId]: { ...prev[assignmentId], status, lastUpdate: new Date() },
-      }));
+      const { assignmentId, status } = data;
+      setSecondaryCameraFeeds(prev => ({ ...prev, [assignmentId]: { ...prev[assignmentId], status, lastUpdate: new Date() } }));
     };
-
-    on('secondary_camera_frame', handleSecondaryFrame);
-    on('secondary_camera_status', handleSecondaryStatus);
-
     const handleCandidateEvent = (data) => {
       console.log('📊 Real-time event:', data);
-
-      // Add to recent events
-      setRecentEvents((prev) => [
-        {
-          ...data,
-          id: Date.now(),
-        },
-        ...prev.slice(0, 49), // Keep last 50 events
-      ]);
-
-      // Update stats
+      setRecentEvents(prev => [{ ...data, id: Date.now() }, ...prev.slice(0, 49)]);
       loadMonitoringData();
     };
-
     const handleCandidateActive = (data) => {
-      // Update last activity timestamp
-      setActiveCandidates((prev) =>
-        prev.map((c) =>
-          c.candidate_id === data.candidateId
-            ? { ...c, last_activity: data.timestamp }
-            : c
-        )
-      );
+      setActiveCandidates(prev => prev.map(c => c.candidate_id === data.candidateId ? { ...c, last_activity: data.timestamp } : c));
     };
-
     const handleNewSnapshot = (data) => {
       console.log('📸 New snapshot:', data);
-      setAlert({
-        type: 'info',
-        message: `New snapshot from candidate`,
-      });
+      setAlert({ type: 'info', message: 'New snapshot from candidate' });
     };
 
-    on('candidate_event', handleCandidateEvent);
-    on('candidate_active', handleCandidateActive);
-    on('new_snapshot', handleNewSnapshot);
+    on('secondary_camera_frame',  handleSecondaryFrame);
+    on('secondary_camera_status', handleSecondaryStatus);
+    on('candidate_event',         handleCandidateEvent);
+    on('candidate_active',        handleCandidateActive);
+    on('new_snapshot',            handleNewSnapshot);
 
     return () => {
-      off('candidate_event', handleCandidateEvent);
-      off('candidate_active', handleCandidateActive);
-      off('new_snapshot', handleNewSnapshot);
-      off('secondary_camera_frame', handleSecondaryFrame);
+      off('candidate_event',         handleCandidateEvent);
+      off('candidate_active',        handleCandidateActive);
+      off('new_snapshot',            handleNewSnapshot);
+      off('secondary_camera_frame',  handleSecondaryFrame);
       off('secondary_camera_status', handleSecondaryStatus);
     };
   }, [socket, on, off]);
 
-  // Auto-refresh
+  /* ── Auto-refresh — identical to original ───────────────────────────────── */
   useEffect(() => {
     if (!autoRefresh) return;
-
     const interval = setInterval(loadMonitoringData, 10000);
-
     return () => clearInterval(interval);
   }, [autoRefresh, testId]);
 
-  // Flag candidate as suspicious
+  /* ── Flag suspicious — identical to original ────────────────────────────── */
   const handleFlagSuspicious = async (assignmentId, candidateName) => {
-    const confirmed = window.confirm(
-      `Flag ${candidateName} as suspicious? This will mark them for review.`
-    );
-
-    if (!confirmed) return;
-
+    if (!window.confirm(`Flag ${candidateName} as suspicious? This will mark them for review.`)) return;
     try {
       await monitoringApi.flagSuspicious(assignmentId, 'Flagged by examiner');
-      setAlert({
-        type: 'success',
-        message: `${candidateName} flagged as suspicious`,
-      });
+      setAlert({ type: 'success', message: `${candidateName} flagged as suspicious` });
       loadMonitoringData();
-    } catch (error) {
-      setAlert({
-        type: 'error',
-        message: 'Failed to flag candidate',
-      });
-    }
+    } catch { setAlert({ type: 'error', message: 'Failed to flag candidate' }); }
   };
 
-  // View detailed logs
-  const navigate = useNavigate();
+  const handleViewLogs = (assignmentId) => navigate(`/recruiter/reports/candidate/${assignmentId}?tab=logs`);
 
-  const handleViewLogs = (assignmentId) => {
-    // Navigate to detailed logs page or open modal
-    navigate(`/recruiter/reports/candidate/${assignmentId}?tab=logs`);
-  };
-
-  // Get severity color
-  const getSeverityColor = (severity) => {
-    switch (severity) {
-      case 'critical':
-        return 'text-red-600 bg-red-100';
-      case 'high':
-        return 'text-orange-600 bg-orange-100';
-      case 'medium':
-        return 'text-yellow-600 bg-yellow-100';
-      case 'low':
-        return 'text-blue-600 bg-blue-100';
-      default:
-        return 'text-gray-600 bg-gray-100';
-    }
-  };
-
-  // Get event type icon
-  const getEventIcon = (eventType) => {
-    switch (eventType) {
-      case 'tab_switch':
-        return '🔄';
-      case 'window_blur':
-        return '👁️';
-      case 'copy_attempt':
-        return '📋';
-      case 'paste_attempt':
-        return '📌';
-      case 'webcam_snapshot':
-        return '📸';
-      case 'suspicious_activity':
-        return '🚨';
-      default:
-        return '📊';
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center p-12">
-        <div className="text-center">
-          <div className="spinner mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading monitoring data...</p>
-        </div>
+  /* ── Loading ─────────────────────────────────────────────────────────────── */
+  if (loading) return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '48px 24px' }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ width: 32, height: 32, borderRadius: '50%', border: '3px solid var(--s5)', borderTopColor: 'var(--brand)', animation: 'mp-spin 0.9s linear infinite', margin: '0 auto 12px' }} />
+        <p style={{ fontSize: 14, color: 'var(--text-2)' }}>Loading monitoring data…</p>
       </div>
-    );
-  }
+      <style>{`@keyframes mp-spin{to{transform:rotate(360deg)}}`}</style>
+    </div>
+  );
 
   return (
-    <div className="space-y-6">
-      {alert && (
-        <Alert
-          type={alert.type}
-          message={alert.message}
-          onClose={() => setAlert(null)}
-        />
-      )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <style>{`@keyframes mp-spin{to{transform:rotate(360deg)}}`}</style>
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      {alert && <Alert type={alert.type} message={alert.message} onClose={() => setAlert(null)} />}
+
+      {/* ── Header ── */}
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Live Monitoring</h2>
-          <p className="text-sm text-gray-600">
-            {connected ? (
-              <span className="text-green-600">● Connected</span>
-            ) : (
-              <span className="text-red-600">● Disconnected</span>
-            )}
-            {' | '}
-            {activeCandidates.length} active candidate(s)
+          <h2 style={{ fontFamily: 'Syne, sans-serif', fontSize: 20, fontWeight: 800, color: 'var(--text-1)', marginBottom: 4 }}>Live Monitoring</h2>
+          <p style={{ fontSize: 13, color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span style={{ color: connected ? '#10B981' : '#EF4444', fontWeight: 600 }}>●</span>
+            <span>{connected ? 'Connected' : 'Disconnected'}</span>
+            <span style={{ color: 'var(--text-3)' }}>|</span>
+            <span>{activeCandidates.length} active candidate(s)</span>
           </p>
         </div>
-
-        <div className="flex items-center space-x-3">
-          <label className="flex items-center space-x-2 text-sm">
-            <input
-              type="checkbox"
-              checked={autoRefresh}
-              onChange={(e) => setAutoRefresh(e.target.checked)}
-              className="rounded"
-            />
-            <span>Auto-refresh</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, color: 'var(--text-2)' }}>
+            <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)}
+              style={{ accentColor: 'var(--brand)', cursor: 'pointer' }} />
+            Auto-refresh
           </label>
-          <Button onClick={loadMonitoringData} variant="outline" size="sm">
-            Refresh
-          </Button>
+          <Btn onClick={loadMonitoringData} small>Refresh</Btn>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Active Candidates */}
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">
-            Active Candidates
-          </h3>
+      {/* ── Active candidates + Recent events ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
 
+        {/* Active Candidates */}
+        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-1)', borderRadius: 16, padding: '20px' }}>
+          <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: 15, fontWeight: 700, color: 'var(--text-1)', marginBottom: 16 }}>Active Candidates</h3>
           {activeCandidates.length === 0 ? (
-            <p className="text-gray-500 text-center py-8">
-              No candidates currently taking the test
-            </p>
+            <p style={{ color: 'var(--text-3)', textAlign: 'center', padding: '32px 0', fontSize: 13 }}>No candidates currently taking the test</p>
           ) : (
-            <div className="space-y-3">
-              {activeCandidates.map((candidate) => (
-                <div
-                  key={candidate.assignment_id}
-                  className="border border-gray-200 rounded-lg p-4"
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="flex items-center space-x-2 mb-2">
-                        <h4 className="font-medium text-gray-900">
-                          {candidate.candidate_name}
-                        </h4>
-                        {candidate.is_suspicious && (
-                          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                            Suspicious
-                          </span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {activeCandidates.map((c) => (
+                <div key={c.assignment_id} style={{ border: '1px solid var(--border-1)', borderRadius: 12, padding: '14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-1)' }}>{c.candidate_name}</span>
+                        {c.is_suspicious && (
+                          <span style={{ padding: '1px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.25)', color: '#FCA5A5' }}>Suspicious</span>
                         )}
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-sm text-gray-600">
-                        <div>
-                          <span className="font-medium">Tab Switches:</span> {candidate.total_tab_switches}
-                        </div>
-                        <div>
-                          <span className="font-medium">Window Blurs:</span> {candidate.total_window_blurs}
-                        </div>
-                        <div>
-                          <span className="font-medium">Total Events:</span> {candidate.total_events}
-                        </div>
-                        <div>
-                          <span className="font-medium">Last Activity:</span>{' '}
-                          {candidate.last_activity
-                            ? new Date(candidate.last_activity).toLocaleTimeString()
-                            : 'N/A'}
-                        </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px', fontSize: 12, color: 'var(--text-2)' }}>
+                        <div><strong>Tab Switches:</strong> {c.total_tab_switches}</div>
+                        <div><strong>Window Blurs:</strong> {c.total_window_blurs}</div>
+                        <div><strong>Total Events:</strong> {c.total_events}</div>
+                        <div><strong>Last Activity:</strong> {c.last_activity ? new Date(c.last_activity).toLocaleTimeString() : 'N/A'}</div>
                       </div>
                     </div>
-
-                    <div className="flex flex-col space-y-2 ml-4">
-                      <Button
-                        onClick={() => handleViewLogs(candidate.assignment_id)}
-                        variant="outline"
-                        size="sm"
-                      >
-                        View Logs
-                      </Button>
-                      {!candidate.is_suspicious && (
-                        <Button
-                          onClick={() =>
-                            handleFlagSuspicious(
-                              candidate.assignment_id,
-                              candidate.candidate_name
-                            )
-                          }
-                          variant="outline"
-                          size="sm"
-                          className="text-red-600 hover:bg-red-50"
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+                      <Btn onClick={() => handleViewLogs(c.assignment_id)} small>View Logs</Btn>
+                      {!c.is_suspicious && (
+                        <button onClick={() => handleFlagSuspicious(c.assignment_id, c.candidate_name)} style={{
+                          padding: '5px 12px', borderRadius: 9, border: '1px solid rgba(239,68,68,0.25)',
+                          background: 'rgba(239,68,68,0.06)', color: '#FCA5A5',
+                          fontSize: 12, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s',
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.background = 'rgba(239,68,68,0.14)'}
+                        onMouseLeave={e => e.currentTarget.style.background = 'rgba(239,68,68,0.06)'}
                         >
                           Flag
-                        </Button>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -340,83 +244,63 @@ const MonitoringPanel = ({ testId }) => {
         </div>
 
         {/* Recent Events */}
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">
-            Recent Events
-          </h3>
-
+        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-1)', borderRadius: 16, padding: '20px' }}>
+          <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: 15, fontWeight: 700, color: 'var(--text-1)', marginBottom: 16 }}>Recent Events</h3>
           {recentEvents.length === 0 ? (
-            <p className="text-gray-500 text-center py-8">
-              No events logged yet
-            </p>
+            <p style={{ color: 'var(--text-3)', textAlign: 'center', padding: '32px 0', fontSize: 13 }}>No events logged yet</p>
           ) : (
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {recentEvents.map((event) => (
-                <div
-                  key={event.id}
-                  className="border-l-4 border-gray-300 pl-3 py-2"
-                  style={{
-                    borderLeftColor:
-                      event.severity === 'critical'
-                        ? '#dc2626'
-                        : event.severity === 'high'
-                        ? '#ea580c'
-                        : event.severity === 'medium'
-                        ? '#ca8a04'
-                        : '#3b82f6',
-                  }}
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="flex items-center space-x-2 mb-1">
-                        <span className="text-lg">{getEventIcon(event.eventType)}</span>
-                        <span className={`px-2 py-0.5 rounded text-xs font-medium ${getSeverityColor(event.severity)}`}>
-                          {event.severity}
-                        </span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 384, overflowY: 'auto' }}>
+              {recentEvents.map((event) => {
+                const sev = getSeverityStyle(event.severity);
+                return (
+                  <div key={event.id} style={{ borderLeft: `3px solid ${getSeverityLeftColor(event.severity)}`, paddingLeft: 10, paddingTop: 6, paddingBottom: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
+                          <span style={{ fontSize: 15 }}>{getEventIcon(event.eventType)}</span>
+                          <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 10, fontWeight: 700, background: sev.bg, border: `1px solid ${sev.border}`, color: sev.color }}>
+                            {event.severity}
+                          </span>
+                        </div>
+                        <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-1)', marginBottom: 2 }}>
+                          {event.eventType?.replace(/_/g, ' ')}
+                        </p>
+                        <p style={{ fontSize: 12, color: 'var(--text-2)' }}>{event.eventDescription}</p>
                       </div>
-                      <p className="text-sm text-gray-900 font-medium">
-                        {event.eventType?.replace(/_/g, ' ')}
-                      </p>
-                      <p className="text-xs text-gray-600">
-                        {event.eventDescription}
-                      </p>
+                      <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0, paddingTop: 2 }}>
+                        {new Date(event.timestamp).toLocaleTimeString()}
+                      </span>
                     </div>
-                    <span className="text-xs text-gray-500">
-                      {new Date(event.timestamp).toLocaleTimeString()}
-                    </span>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {/* Secondary Camera Feeds */}
+      {/* ── Secondary Camera Feeds ── */}
       {Object.values(secondaryCameraFeeds).some(f => f.status === 'connected') && (
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">📱 Secondary Camera Feeds</h3>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-1)', borderRadius: 16, padding: '20px' }}>
+          <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: 15, fontWeight: 700, color: 'var(--text-1)', marginBottom: 16 }}>📱 Secondary Camera Feeds</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 14 }}>
             {Object.entries(secondaryCameraFeeds).filter(([, f]) => f.status === 'connected').map(([assignmentId, feedData]) => (
-              <div key={assignmentId} className="border border-gray-200 rounded-lg overflow-hidden">
+              <div key={assignmentId} style={{ border: '1px solid var(--border-1)', borderRadius: 12, overflow: 'hidden' }}>
                 {feedData.frame ? (
-                  <img
-                    src={feedData.frame}
-                    alt={`Secondary camera ${assignmentId}`}
-                    className="w-full h-36 object-cover"
-                  />
+                  <img src={feedData.frame} alt={`Secondary camera ${assignmentId}`} style={{ width: '100%', height: 144, objectFit: 'cover', display: 'block', background: 'var(--s3)' }} />
                 ) : (
-                  <div className="w-full h-36 bg-gray-900 flex items-center justify-center">
-                    <span className="text-gray-500 text-xs">Waiting for feed...</span>
+                  <div style={{ width: '100%', height: 144, background: '#0F172A', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ color: 'var(--text-3)', fontSize: 11 }}>Waiting for feed…</span>
                   </div>
                 )}
-                <div className="p-2 bg-gray-50 flex items-center justify-between">
-                  <span className="text-xs text-gray-600">Assignment #{assignmentId}</span>
-                  <span className={`text-xs font-medium px-1.5 py-0.5 rounded-full ${
-                    feedData.status === 'connected'
-                      ? 'bg-green-100 text-green-700'
-                      : 'bg-red-100 text-red-700'
-                  }`}>
+                <div style={{ padding: '7px 10px', background: 'var(--s2)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-3)' }}>#{assignmentId}</span>
+                  <span style={{
+                    fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 20,
+                    background: feedData.status === 'connected' ? 'rgba(16,185,129,0.10)' : 'rgba(239,68,68,0.10)',
+                    border: `1px solid ${feedData.status === 'connected' ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}`,
+                    color: feedData.status === 'connected' ? '#34D399' : '#FCA5A5',
+                  }}>
                     {feedData.status === 'connected' ? '● Live' : '○ Off'}
                   </span>
                 </div>
@@ -426,82 +310,51 @@ const MonitoringPanel = ({ testId }) => {
         </div>
       )}
 
-      {/* Statistics Table */}
-      <div className="card">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">
-          Candidate Statistics
-        </h3>
-
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
+      {/* ── Statistics Table ── */}
+      <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-1)', borderRadius: 16, overflow: 'hidden' }}>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-1)', background: 'var(--s1)' }}>
+          <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>Candidate Statistics</h3>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0 }}>
+            <thead>
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Candidate
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Tab Switches
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Window Blurs
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Copy/Paste
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Critical Events
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </th>
+                {['Candidate','Tab Switches','Window Blurs','Copy/Paste','Critical Events','Status','Actions'].map((h, i) => (
+                  <th key={i} style={{ padding: '10px 16px', textAlign: 'left', fontSize: 10, fontWeight: 700, color: 'var(--text-3)', letterSpacing: '0.07em', textTransform: 'uppercase', borderBottom: '1px solid var(--border-1)', background: 'var(--s1)', whiteSpace: 'nowrap' }}>
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {stats.map((candidate) => (
-                <tr key={candidate.assignment_id}>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {candidate.candidate_name}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {candidate.tab_switches || 0}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {candidate.window_blurs || 0}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {(candidate.copy_attempts || 0) + (candidate.paste_attempts || 0)}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {candidate.critical_events > 0 ? (
-                      <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                        {candidate.critical_events}
-                      </span>
+            <tbody>
+              {stats.length === 0 ? (
+                <tr><td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}>No data available</td></tr>
+              ) : stats.map((c) => (
+                <tr key={c.assignment_id}
+                  style={{ transition: 'background 0.15s' }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--s2)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                >
+                  <td style={{ padding: '12px 16px', fontSize: 13, fontWeight: 600, color: 'var(--text-1)', borderBottom: '1px solid var(--border-1)', whiteSpace: 'nowrap' }}>{c.candidate_name}</td>
+                  <td style={{ padding: '12px 16px', fontSize: 13, color: 'var(--text-2)', borderBottom: '1px solid var(--border-1)' }}>{c.tab_switches || 0}</td>
+                  <td style={{ padding: '12px 16px', fontSize: 13, color: 'var(--text-2)', borderBottom: '1px solid var(--border-1)' }}>{c.window_blurs || 0}</td>
+                  <td style={{ padding: '12px 16px', fontSize: 13, color: 'var(--text-2)', borderBottom: '1px solid var(--border-1)' }}>{(c.copy_attempts || 0) + (c.paste_attempts || 0)}</td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-1)' }}>
+                    {c.critical_events > 0 ? (
+                      <span style={{ padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.25)', color: '#FCA5A5' }}>{c.critical_events}</span>
                     ) : (
-                      <span className="text-sm text-gray-500">0</span>
+                      <span style={{ fontSize: 13, color: 'var(--text-3)' }}>0</span>
                     )}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {candidate.is_suspicious ? (
-                      <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                        Suspicious
-                      </span>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-1)' }}>
+                    {c.is_suspicious ? (
+                      <span style={{ padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.25)', color: '#FCA5A5' }}>Suspicious</span>
                     ) : (
-                      <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                        Normal
-                      </span>
+                      <span style={{ padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: 'rgba(16,185,129,0.10)', border: '1px solid rgba(16,185,129,0.25)', color: '#34D399' }}>Normal</span>
                     )}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm">
-                    <Button
-                      onClick={() => handleViewLogs(candidate.assignment_id)}
-                      variant="link"
-                      size="sm"
-                    >
-                      View Details
-                    </Button>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-1)' }}>
+                    <Btn onClick={() => handleViewLogs(c.assignment_id)} variant="link" small>View Details</Btn>
                   </td>
                 </tr>
               ))}

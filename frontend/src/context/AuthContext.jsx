@@ -3,8 +3,8 @@
  * Global authentication state management
  */
 
-import { createContext, useContext, useState, useEffect } from 'react';
-import * as authApi from '../api/authApi';
+import { createContext, useContext, useState, useEffect } from "react";
+import * as authApi from "../api/authApi";
 
 const AuthContext = createContext(null);
 
@@ -23,7 +23,7 @@ export const AuthProvider = ({ children }) => {
    */
   const checkAuth = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
+      const token = localStorage.getItem("accessToken");
 
       if (!token) {
         setLoading(false);
@@ -37,13 +37,13 @@ export const AuthProvider = ({ children }) => {
         const verifiedUser = response.data.user;
         setUser(verifiedUser);
         setIsAuthenticated(true);
-        localStorage.setItem('user', JSON.stringify(verifiedUser));
+        localStorage.setItem("user", JSON.stringify(verifiedUser));
       } catch (error) {
         // Token is invalid or expired — clear everything
         await logout();
       }
     } catch (error) {
-      console.error('Auth check failed:', error);
+      console.error("Auth check failed:", error);
     } finally {
       setLoading(false);
     }
@@ -55,24 +55,62 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     try {
       const response = await authApi.login({ email, password });
-      
+
       const { user, accessToken, refreshToken } = response.data;
-      
+
       // Save to localStorage
-      localStorage.setItem('accessToken', accessToken);
-      localStorage.setItem('refreshToken', refreshToken);
-      localStorage.setItem('user', JSON.stringify(user));
-      
+      localStorage.setItem("accessToken", accessToken);
+      localStorage.setItem("refreshToken", refreshToken);
+      localStorage.setItem("user", JSON.stringify(user));
+
       // Update state
       setUser(user);
       setIsAuthenticated(true);
-      
+
       return { success: true, user };
     } catch (error) {
-      console.error('Login failed:', error);
+      console.error("Login failed:", error);
       return {
         success: false,
-        message: error.response?.data?.message || 'Login failed',
+        message: error.response?.data?.message || "Login failed",
+      };
+    }
+  };
+
+  // ADD after the login function
+
+  const registerOrg = async (payload) => {
+    try {
+      const response = await authApi.registerOrg(payload);
+      const { user, accessToken, refreshToken } = response.data;
+      localStorage.setItem("accessToken", accessToken);
+      localStorage.setItem("refreshToken", refreshToken);
+      localStorage.setItem("user", JSON.stringify(user));
+      setUser(user);
+      setIsAuthenticated(true);
+      return { success: true, user };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.response?.data?.message || "Registration failed",
+      };
+    }
+  };
+
+  const acceptInvite = async (payload) => {
+    try {
+      const response = await authApi.acceptInviteApi(payload);
+      const { user, accessToken, refreshToken } = response.data;
+      localStorage.setItem("accessToken", accessToken);
+      localStorage.setItem("refreshToken", refreshToken);
+      localStorage.setItem("user", JSON.stringify(user));
+      setUser(user);
+      setIsAuthenticated(true);
+      return { success: true, user };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.response?.data?.message || "Failed to accept invitation",
       };
     }
   };
@@ -83,24 +121,24 @@ export const AuthProvider = ({ children }) => {
   const register = async (userData) => {
     try {
       const response = await authApi.register(userData);
-      
+
       const { user, accessToken, refreshToken } = response.data;
-      
+
       // Save to localStorage
-      localStorage.setItem('accessToken', accessToken);
-      localStorage.setItem('refreshToken', refreshToken);
-      localStorage.setItem('user', JSON.stringify(user));
-      
+      localStorage.setItem("accessToken", accessToken);
+      localStorage.setItem("refreshToken", refreshToken);
+      localStorage.setItem("user", JSON.stringify(user));
+
       // Update state
       setUser(user);
       setIsAuthenticated(true);
-      
+
       return { success: true, user };
     } catch (error) {
-      console.error('Registration failed:', error);
+      console.error("Registration failed:", error);
       return {
         success: false,
-        message: error.response?.data?.message || 'Registration failed',
+        message: error.response?.data?.message || "Registration failed",
         errors: error.response?.data?.errors || [],
       };
     }
@@ -113,13 +151,13 @@ export const AuthProvider = ({ children }) => {
     try {
       await authApi.logout();
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error("Logout error:", error);
     } finally {
       // Clear localStorage
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('user');
-      
+      localStorage.removeItem("accessToken");
+      localStorage.removeItem("refreshToken");
+      localStorage.removeItem("user");
+
       // Clear state
       setUser(null);
       setIsAuthenticated(false);
@@ -131,7 +169,7 @@ export const AuthProvider = ({ children }) => {
    */
   const updateUser = (userData) => {
     setUser(userData);
-    localStorage.setItem('user', JSON.stringify(userData));
+    localStorage.setItem("user", JSON.stringify(userData));
   };
 
   const value = {
@@ -140,6 +178,8 @@ export const AuthProvider = ({ children }) => {
     isAuthenticated,
     login,
     register,
+    registerOrg, // ✅ add this
+    acceptInvite, // ✅ add this (you'll need it later)
     logout,
     updateUser,
     checkAuth,
@@ -152,9 +192,8 @@ export const AuthProvider = ({ children }) => {
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
-    throw new Error('useAuth must be used within AuthProvider');
+    throw new Error("useAuth must be used within AuthProvider");
   }
   return context;
 };
-
 export default AuthContext;

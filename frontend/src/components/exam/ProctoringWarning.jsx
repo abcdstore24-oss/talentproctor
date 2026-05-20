@@ -1,67 +1,67 @@
 /**
- * ProctoringWarning Component - FIXED for Mobile
- * Responsive positioning, works on all screen sizes
+ * ProctoringWarning Component
+ * Toast-style violation alert. Auto-closes after 5 seconds.
+ * className → inline styles. Logic unchanged.
  */
 
 import { useEffect } from 'react';
 
 const ProctoringWarning = ({ warning, onClose }) => {
+  // Auto-close after 5 seconds — identical to original
   useEffect(() => {
     if (warning) {
-      // Auto-close after 5 seconds
-      const timer = setTimeout(() => {
-        onClose();
-      }, 5000);
-
+      const timer = setTimeout(() => { onClose(); }, 5000);
       return () => clearTimeout(timer);
     }
   }, [warning, onClose]);
 
   if (!warning) return null;
 
-  const getSeverityColor = () => {
-    switch (warning.severity) {
-      case 'critical':
-        return 'bg-red-50 border-red-500 text-red-900';
-      case 'high':
-        return 'bg-orange-50 border-orange-500 text-orange-900';
-      case 'medium':
-        return 'bg-yellow-50 border-yellow-500 text-yellow-900';
-      default:
-        return 'bg-blue-50 border-blue-500 text-blue-900';
-    }
+  const severityMap = {
+    critical: { bg: 'rgba(239,68,68,0.10)', border: '#EF4444', text: '#FCA5A5', leftBar: '#EF4444', icon: '🚨' },
+    high:     { bg: 'rgba(249,115,22,0.10)', border: '#F97316', text: '#FED7AA', leftBar: '#F97316', icon: '⚠️' },
+    medium:   { bg: 'rgba(234,179,8,0.10)',  border: '#EAB308', text: '#FEF08A', leftBar: '#EAB308', icon: '⚡' },
+    default:  { bg: 'rgba(99,102,241,0.10)', border: '#6366F1', text: '#C7D2FE', leftBar: '#6366F1', icon: 'ℹ️' },
   };
 
-  const getIcon = () => {
-    switch (warning.severity) {
-      case 'critical':
-        return '🚨';
-      case 'high':
-        return '⚠️';
-      case 'medium':
-        return '⚡';
-      default:
-        return 'ℹ️';
-    }
-  };
+  const s = severityMap[warning.severity] || severityMap.default;
 
   return (
-    <div className="fixed top-4 left-4 right-4 md:left-auto md:right-4 z-50 max-w-md mx-auto md:mx-0 animate-slide-in">
-      <div className={`border-l-4 rounded-lg shadow-lg p-3 md:p-4 ${getSeverityColor()}`}>
-        <div className="flex items-start">
-          <span className="text-xl md:text-2xl mr-2 md:mr-3">{getIcon()}</span>
-          <div className="flex-1 min-w-0">
-            <h4 className="font-bold text-sm md:text-base mb-1">{warning.title}</h4>
-            <p className="text-xs md:text-sm">{warning.message}</p>
+    <div style={{
+      position: 'fixed', top: 16, left: 16, right: 16,
+      maxWidth: 420, margin: '0 auto', zIndex: 50,
+      animation: 'pw-slide 0.3s cubic-bezier(0.16,1,0.3,1)',
+    }}>
+      <style>{`@keyframes pw-slide{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}`}</style>
+
+      <div style={{
+        borderLeft: `4px solid ${s.leftBar}`,
+        borderRadius: 12,
+        background: s.bg,
+        border: `1px solid ${s.border}`,
+        borderLeftWidth: 4,
+        padding: '12px 16px',
+        boxShadow: 'var(--shadow-lg)',
+        backdropFilter: 'blur(8px)',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+          <span style={{ fontSize: 20, flexShrink: 0, lineHeight: 1.3 }}>{s.icon}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h4 style={{ fontWeight: 700, fontSize: 14, color: s.text, marginBottom: 3, fontFamily: 'Syne, sans-serif' }}>
+              {warning.title}
+            </h4>
+            <p style={{ fontSize: 13, color: s.text, opacity: 0.9, lineHeight: 1.5 }}>{warning.message}</p>
             {warning.count && (
-              <p className="text-xs mt-1 md:mt-2 font-semibold">
-                {warning.count}
-              </p>
+              <p style={{ fontSize: 12, marginTop: 5, fontWeight: 600, color: s.text }}>{warning.count}</p>
             )}
           </div>
-          <button
-            onClick={onClose}
-            className="ml-2 md:ml-4 text-gray-400 hover:text-gray-600 flex-shrink-0"
+          <button onClick={onClose} style={{
+            background: 'none', border: 'none', cursor: 'pointer',
+            color: s.text, opacity: 0.7, fontSize: 18, lineHeight: 1, padding: 2,
+            flexShrink: 0, transition: 'opacity 0.15s',
+          }}
+          onMouseEnter={e => e.currentTarget.style.opacity = '1'}
+          onMouseLeave={e => e.currentTarget.style.opacity = '0.7'}
           >
             ✕
           </button>

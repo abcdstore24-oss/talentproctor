@@ -1,88 +1,32 @@
-/**
- * Authentication Routes
- * Defines routes for authentication endpoints
- */
-
 const express = require('express');
-const router = express.Router();
+const router  = express.Router();
 
 const AuthController = require('../controllers/authController');
 const { authenticate, authenticateRefreshToken } = require('../middleware/authMiddleware');
-const { validate } = require('../middleware/validationMiddleware');
+const { validate }                               = require('../middleware/validationMiddleware');
 const {
   registerValidation,
+  registerOrgValidation,
+  acceptInviteValidation,
   loginValidation,
   changePasswordValidation,
 } = require('../validators/authValidator');
 
-/**
- * @route   POST /api/auth/register
- * @desc    Register a new user
- * @access  Public
- */
-router.post(
-  '/register',
-  registerValidation,
-  validate,
-  AuthController.register
-);
+// Candidate self-registration
+router.post('/register', registerValidation, validate, AuthController.register);
 
-/**
- * @route   POST /api/auth/login
- * @desc    Login user
- * @access  Public
- */
-router.post(
-  '/login',
-  loginValidation,
-  validate,
-  AuthController.login
-);
+// Organization registration (creates org + org_owner in one step)
+router.post('/register-org', registerOrgValidation, validate, AuthController.registerOrganization);
 
-/**
- * @route   GET /api/auth/me
- * @desc    Get current user
- * @access  Private
- */
-router.get(
-  '/me',
-  authenticate,
-  AuthController.getCurrentUser
-);
+// Invite flow (public — no auth required)
+router.get('/invite/verify', AuthController.verifyInvite);
+router.post('/invite/accept', acceptInviteValidation, validate, AuthController.acceptInvite);
 
-/**
- * @route   POST /api/auth/refresh
- * @desc    Refresh access token
- * @access  Private
- */
-router.post(
-  '/refresh',
-  authenticateRefreshToken,
-  AuthController.refreshToken
-);
-
-/**
- * @route   POST /api/auth/logout
- * @desc    Logout user
- * @access  Private
- */
-router.post(
-  '/logout',
-  authenticate,
-  AuthController.logout
-);
-
-/**
- * @route   POST /api/auth/change-password
- * @desc    Change user password
- * @access  Private
- */
-router.post(
-  '/change-password',
-  authenticate,
-  changePasswordValidation,
-  validate,
-  AuthController.changePassword
-);
+// Standard auth
+router.post('/login',   loginValidation,   validate, AuthController.login);
+router.get('/me',       authenticate,               AuthController.getCurrentUser);
+router.post('/refresh', authenticateRefreshToken,   AuthController.refreshToken);
+router.post('/logout',  authenticate,               AuthController.logout);
+router.post('/change-password', authenticate, changePasswordValidation, validate, AuthController.changePassword);
 
 module.exports = router;

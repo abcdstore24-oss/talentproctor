@@ -1,117 +1,43 @@
 /**
  * Role Middleware
- * Role-based access control
+ *
+ * org_owner is treated as a superset of recruiter within their org.
+ * All routes that allow 'recruiter' also allow 'org_owner' so org owners
+ * can create/manage tests, view reports, etc. without a separate flow.
  */
 
-/**
- * Check if user has required role
- * @param {...string} allowedRoles - Allowed roles for the route
- */
-const authorize = (...allowedRoles) => {
-  return (req, res, next) => {
-    if (!req.user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Authentication required',
-      });
-    }
-
-    if (!allowedRoles.includes(req.userRole)) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied. Insufficient permissions.',
-        requiredRole: allowedRoles,
-        yourRole: req.userRole,
-      });
-    }
-
-    next();
-  };
-};
-
-/**
- * Admin only access
- */
-const adminOnly = (req, res, next) => {
+const authorize = (...allowedRoles) => (req, res, next) => {
   if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: 'Authentication required',
-    });
+    return res.status(401).json({ success: false, message: 'Authentication required' });
   }
-
-  if (req.userRole !== 'admin') {
+  if (!allowedRoles.includes(req.userRole)) {
     return res.status(403).json({
       success: false,
-      message: 'Access denied. Admin privileges required.',
+      message: 'Access denied. Insufficient permissions.',
+      requiredRole: allowedRoles,
+      yourRole: req.userRole,
     });
   }
-
   next();
 };
 
-/**
- * Recruiter only access
- */
-const recruiterOnly = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: 'Authentication required',
-    });
-  }
+// Org owner has all recruiter capabilities
+const recruiterOnly = (req, res, next) =>
+  authorize('recruiter', 'org_owner')(req, res, next);
 
-  if (req.userRole !== 'recruiter') {
-    return res.status(403).json({
-      success: false,
-      message: 'Access denied. Recruiter privileges required.',
-    });
-  }
+const adminOnly = (req, res, next) =>
+  authorize('admin')(req, res, next);
 
-  next();
-};
+const candidateOnly = (req, res, next) =>
+  authorize('candidate')(req, res, next);
 
-/**
- * Candidate only access
- */
-const candidateOnly = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: 'Authentication required',
-    });
-  }
+// Admin can see everything; recruiter and org_owner can access their own org's data
+const adminOrRecruiter = (req, res, next) =>
+  authorize('admin', 'recruiter', 'org_owner')(req, res, next);
 
-  if (req.userRole !== 'candidate') {
-    return res.status(403).json({
-      success: false,
-      message: 'Access denied. Candidate access only.',
-    });
-  }
-
-  next();
-};
-
-/**
- * Admin or Recruiter access
- */
-const adminOrRecruiter = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: 'Authentication required',
-    });
-  }
-
-  if (req.userRole !== 'admin' && req.userRole !== 'recruiter') {
-    return res.status(403).json({
-      success: false,
-      message: 'Access denied. Admin or Recruiter privileges required.',
-    });
-  }
-
-  next();
-};
+// Org owner only — for team/invite management
+const orgOwnerOnly = (req, res, next) =>
+  authorize('org_owner')(req, res, next);
 
 module.exports = {
   authorize,
@@ -119,4 +45,5 @@ module.exports = {
   recruiterOnly,
   candidateOnly,
   adminOrRecruiter,
+  orgOwnerOnly,
 };

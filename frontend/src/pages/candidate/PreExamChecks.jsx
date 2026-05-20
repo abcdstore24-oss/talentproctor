@@ -1,6 +1,9 @@
 /**
- * Pre-Exam Checks Page
- * Complete verification system before starting exam
+ * PreExamChecks.jsx
+ * Route: /candidate/tests/:testId/pre-exam
+ * Full-screen focused wizard — split layout with live step tracker.
+ * Steps are dynamically filtered based on requirements — optional steps
+ * (webcam, second_cam, location) are completely hidden when not required.
  */
 
 import { useState, useEffect, useRef } from 'react';
@@ -8,9 +11,509 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as examApi from '../../api/examApi';
 import { useSocket } from '../../context/SocketContext';
-import Button from '../../components/common/Button';
-import Alert from '../../components/common/Alert';
 
+/* ─── Step Config ────────────────────────────────────────── */
+const STEPS = [
+  { id: 1, key: 'instructions', label: 'Instructions',   icon: '📋' },
+  { id: 2, key: 'system',       label: 'System Check',   icon: '💻' },
+  { id: 3, key: 'webcam',       label: 'Webcam',         icon: '🎥' },
+  { id: 4, key: 'second_cam',   label: '2nd Camera',     icon: '📱' },
+  { id: 5, key: 'location',     label: 'Location',       icon: '📍' },
+  { id: 6, key: 'ready',        label: 'Ready',          icon: '🚀' },
+];
+
+/* ─── Helpers ────────────────────────────────────────────── */
+function CheckRow({ ok, label, sub, loading = false }) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 14,
+      padding: '14px 16px', borderRadius: 12,
+      background: ok ? 'rgba(16,185,129,0.06)' : loading ? 'rgba(99,102,241,0.06)' : 'rgba(239,68,68,0.06)',
+      border: `1px solid ${ok ? 'rgba(16,185,129,0.2)' : loading ? 'rgba(99,102,241,0.2)' : 'rgba(239,68,68,0.2)'}`,
+      transition: 'all 0.3s',
+    }}>
+      <div style={{
+        width: 36, height: 36, borderRadius: 10, flexShrink: 0,
+        background: ok ? 'rgba(16,185,129,0.12)' : loading ? 'rgba(99,102,241,0.12)' : 'rgba(239,68,68,0.12)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>
+        {loading
+          ? <div style={{ width: 16, height: 16, borderRadius: '50%', border: '2px solid rgba(99,102,241,0.3)', borderTopColor: '#6366F1', animation: 'spin 0.8s linear infinite' }} />
+          : ok
+          ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+          : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        }
+      </div>
+      <div>
+        <div style={{ fontSize: 14, fontWeight: 600, color: ok ? '#34D399' : loading ? '#818CF8' : '#FCA5A5' }}>{label}</div>
+        {sub && <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+function Btn({ children, onClick, disabled, loading, variant = 'primary', size = 'md' }) {
+  const base = {
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+    borderRadius: 11, fontWeight: 700, cursor: disabled || loading ? 'not-allowed' : 'pointer',
+    border: 'none', transition: 'all 0.2s', fontFamily: 'DM Sans, sans-serif',
+    opacity: disabled ? 0.45 : 1,
+    padding: size === 'lg' ? '14px 32px' : size === 'sm' ? '8px 16px' : '11px 24px',
+    fontSize: size === 'lg' ? 15 : size === 'sm' ? 13 : 14,
+  };
+  const styles = {
+    primary: { background: 'linear-gradient(135deg,#6366F1,#8B5CF6)', color: 'white', boxShadow: '0 4px 16px rgba(99,102,241,0.3)' },
+    secondary: { background: 'var(--s3)', color: 'var(--text-1)', border: '1px solid var(--border-2)' },
+    success: { background: 'linear-gradient(135deg,#10B981,#059669)', color: 'white', boxShadow: '0 4px 16px rgba(16,185,129,0.3)' },
+    ghost: { background: 'transparent', color: 'var(--text-2)', border: '1px solid var(--border-2)' },
+  };
+  return (
+    <button onClick={onClick} disabled={disabled || loading} style={{ ...base, ...styles[variant] }}
+      onMouseEnter={e => { if (!disabled && !loading) e.currentTarget.style.transform = 'translateY(-1px)'; }}
+      onMouseLeave={e => { e.currentTarget.style.transform = ''; }}
+    >
+      {loading && <div style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.25)', borderTopColor: 'white', animation: 'spin 0.7s linear infinite' }} />}
+      {children}
+    </button>
+  );
+}
+
+function InfoPill({ label, value, color = 'var(--text-1)' }) {
+  return (
+    <div style={{ padding: '10px 14px', borderRadius: 10, background: 'var(--s3)', border: '1px solid var(--border-1)' }}>
+      <div style={{ fontSize: 10, color: 'var(--text-3)', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4 }}>{label}</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color, fontFamily: 'Syne, sans-serif' }}>{value}</div>
+    </div>
+  );
+}
+
+/* ─── Step: Instructions ─────────────────────────────────── */
+function StepInstructions({ test, agreed, setAgreed }) {
+  const rules = [
+    test.enable_webcam            && { icon: '🎥', text: 'Keep your webcam on throughout the entire test.' },
+    test.enable_tab_monitoring    && { icon: '🔒', text: `Do not switch tabs or windows. Max ${test.max_tab_switches} violations allowed before auto-submit.` },
+    test.enable_location_tracking && { icon: '📍', text: 'Stay within the allowed location boundary.' },
+    { icon: '📋', text: 'Answer every question before submitting. You cannot return after submission.' },
+    { icon: '🚫', text: 'No copy-paste from external sources. Clipboard is monitored.' },
+    { icon: '🌐', text: 'Ensure a stable internet connection throughout the test.' },
+    { icon: '⏱️', text: `Your timer starts immediately when you click "Start Test". You have ${test.duration_minutes} minutes.` },
+  ].filter(Boolean);
+
+  return (
+    <div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10, marginBottom: 24 }}>
+        <InfoPill label="Duration"  value={`${test.duration_minutes} min`} color="#818CF8" />
+        <InfoPill label="Questions" value={test.question_count ?? 0}       color="#34D399" />
+        <InfoPill label="Marks"     value={test.total_marks ?? 0}          color="#FCD34D" />
+        <InfoPill label="Pass Mark" value={`${test.passing_percentage ?? 40}%`} color="#F9A8D4" />
+      </div>
+
+      <div style={{ marginBottom: 24 }}>
+        <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 12 }}>
+          Test Rules
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {rules.map((r, i) => (
+            <div key={i} style={{
+              display: 'flex', alignItems: 'flex-start', gap: 12,
+              padding: '11px 14px', borderRadius: 10,
+              background: 'var(--s3)', border: '1px solid var(--border-1)',
+            }}>
+              <span style={{ fontSize: 16, flexShrink: 0, marginTop: 1 }}>{r.icon}</span>
+              <span style={{ fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.55 }}>{r.text}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div style={{
+        padding: '14px 16px', borderRadius: 12,
+        background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.18)',
+        marginBottom: 24,
+        display: 'flex', alignItems: 'flex-start', gap: 10,
+      }}>
+        <span style={{ fontSize: 18, flexShrink: 0 }}>⚠️</span>
+        <p style={{ fontSize: 13, color: '#FCD34D', lineHeight: 1.55 }}>
+          Any suspicious activity is logged and may result in test disqualification.
+          All actions are monitored in real-time by the recruiter.
+        </p>
+      </div>
+
+      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 12, cursor: 'pointer' }}>
+        <div onClick={() => setAgreed(p => !p)} style={{
+          width: 20, height: 20, borderRadius: 6, flexShrink: 0, marginTop: 2,
+          background: agreed ? 'var(--brand)' : 'var(--s4)',
+          border: `1px solid ${agreed ? 'transparent' : 'var(--border-2)'}`,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          transition: 'all 0.2s', cursor: 'pointer',
+          boxShadow: agreed ? '0 0 10px rgba(99,102,241,0.4)' : 'none',
+        }}>
+          {agreed && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>}
+        </div>
+        <span style={{ fontSize: 14, color: 'var(--text-2)', lineHeight: 1.6 }}>
+          I have read and understood all the test instructions and rules.
+          I agree to follow them during the test and accept that violations may lead to disqualification.
+        </span>
+      </label>
+    </div>
+  );
+}
+
+/* ─── Step: System ───────────────────────────────────────── */
+function StepSystem({ systemCheck }) {
+  const checks = [
+    { ok: systemCheck.browser,  label: 'Browser Compatibility', sub: systemCheck.browser ? 'Camera, Geolocation & MediaDevices APIs detected' : 'Your browser lacks required APIs — use Chrome or Firefox' },
+    { ok: systemCheck.internet, label: 'Internet Connection',   sub: systemCheck.internet ? 'Connected to the internet' : 'No internet connection detected — check your network' },
+    { ok: true,                 label: 'JavaScript Enabled',    sub: 'JS runtime is active' },
+    { ok: window.innerWidth >= 768, label: 'Screen Resolution', sub: window.innerWidth >= 768 ? `${window.innerWidth} × ${window.innerHeight}px — Good` : 'Screen too narrow — use a larger device' },
+  ];
+  return (
+    <div>
+      <p style={{ fontSize: 14, color: 'var(--text-2)', marginBottom: 20, lineHeight: 1.6 }}>
+        Running compatibility checks on your device. All checks must pass to proceed.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {checks.map((c, i) => <CheckRow key={i} {...c} />)}
+      </div>
+      {systemCheck.browser && systemCheck.internet && (
+        <div style={{
+          marginTop: 20, padding: '14px 16px', borderRadius: 12,
+          background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)',
+          display: 'flex', alignItems: 'center', gap: 10,
+        }}>
+          <span style={{ fontSize: 18 }}>✅</span>
+          <span style={{ fontSize: 14, color: '#34D399', fontWeight: 600 }}>All system checks passed! Your device is ready.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Step: Webcam ───────────────────────────────────────── */
+function StepWebcam({ webcamCheck, videoRef, onStart, onVerify, checking }) {
+  return (
+    <div>
+      {!webcamCheck.permission ? (
+        <div style={{ textAlign: 'center', padding: '32px 24px' }}>
+          <div style={{
+            width: 96, height: 96, borderRadius: 24, margin: '0 auto 24px',
+            background: 'rgba(99,102,241,0.1)', border: '2px dashed rgba(99,102,241,0.3)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 40,
+          }}>🎥</div>
+          <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: 17, color: 'var(--text-1)', marginBottom: 10 }}>Enable Camera Access</h3>
+          <p style={{ fontSize: 13.5, color: 'var(--text-2)', marginBottom: 28, lineHeight: 1.6, maxWidth: 380, margin: '0 auto 28px' }}>
+            We need access to your webcam for proctoring. Your video feed is used only during the exam.
+          </p>
+          <Btn onClick={onStart} loading={checking} variant="primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+            </svg>
+            Grant Camera Access
+          </Btn>
+        </div>
+      ) : (
+        <div>
+          {/* Video preview */}
+          <div style={{
+            position: 'relative', borderRadius: 16, overflow: 'hidden',
+            background: '#000', marginBottom: 16,
+            border: `2px solid ${webcamCheck.verified ? 'rgba(16,185,129,0.4)' : 'rgba(99,102,241,0.3)'}`,
+            boxShadow: webcamCheck.verified ? '0 0 24px rgba(16,185,129,0.15)' : '0 0 24px rgba(99,102,241,0.1)',
+            transition: 'all 0.4s',
+          }}>
+            <video ref={videoRef} autoPlay playsInline muted
+              style={{ width: '100%', maxHeight: 280, objectFit: 'cover', display: 'block' }}
+            />
+            {/* Overlay frame */}
+            <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+              {/* Corner brackets */}
+              {[
+                { top: 12, left: 12, borderTop: '2px solid', borderLeft: '2px solid' },
+                { top: 12, right: 12, borderTop: '2px solid', borderRight: '2px solid' },
+                { bottom: 12, left: 12, borderBottom: '2px solid', borderLeft: '2px solid' },
+                { bottom: 12, right: 12, borderBottom: '2px solid', borderRight: '2px solid' },
+              ].map((s, i) => (
+                <div key={i} style={{
+                  position: 'absolute', width: 24, height: 24,
+                  borderColor: webcamCheck.verified ? 'rgba(16,185,129,0.7)' : 'rgba(99,102,241,0.7)',
+                  ...s,
+                }} />
+              ))}
+              {/* Live indicator */}
+              <div style={{
+                position: 'absolute', top: 14, left: '50%', transform: 'translateX(-50%)',
+                display: 'flex', alignItems: 'center', gap: 6,
+                padding: '4px 10px', borderRadius: 20,
+                background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)',
+              }}>
+                <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#EF4444', animation: 'glowPulse 1.5s ease-in-out infinite' }} />
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'white', letterSpacing: '0.06em' }}>LIVE</span>
+              </div>
+              {/* Verified overlay */}
+              {webcamCheck.verified && (
+                <div style={{
+                  position: 'absolute', bottom: 0, left: 0, right: 0,
+                  padding: '10px 14px', background: 'rgba(16,185,129,0.85)', backdropFilter: 'blur(4px)',
+                  display: 'flex', alignItems: 'center', gap: 8,
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'white' }}>Camera verified — you look great! 👤</span>
+                </div>
+              )}
+            </div>
+          </div>
+          {!webcamCheck.verified && (
+            <div style={{ textAlign: 'center' }}>
+              <p style={{ fontSize: 13.5, color: 'var(--text-2)', marginBottom: 14 }}>
+                Can you see yourself clearly in the preview above?
+              </p>
+              <Btn onClick={onVerify} variant="success">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                Yes, Verify My Camera
+              </Btn>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Step: Second Camera ────────────────────────────────── */
+function StepSecondCam({ qrData, qrLoading, connected, onGenerate }) {
+  return (
+    <div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
+        {[
+          'Click "Generate QR Code" below',
+          'Open your phone\'s camera app and scan the code',
+          'Allow camera permission on your phone browser',
+          'Keep the phone page open during the entire exam',
+        ].map((step, i) => (
+          <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <div style={{
+              width: 22, height: 22, borderRadius: 6, flexShrink: 0,
+              background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontFamily: 'Syne, sans-serif', fontSize: 11, fontWeight: 800, color: '#818CF8',
+            }}>{i + 1}</div>
+            <span style={{ fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.5, paddingTop: 3 }}>{step}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* QR section */}
+      <div style={{ textAlign: 'center' }}>
+        {!qrData ? (
+          <Btn onClick={onGenerate} loading={qrLoading} variant="primary">
+            📱 Generate QR Code
+          </Btn>
+        ) : (
+          <div>
+            <div style={{
+              display: 'inline-block', padding: 16, borderRadius: 16,
+              background: 'white', boxShadow: 'var(--shadow-lg)',
+              marginBottom: 16,
+            }}>
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData.mobileUrl)}&bgcolor=ffffff&color=0a0a1a`}
+                alt="QR Code"
+                style={{ width: 180, height: 180, display: 'block', borderRadius: 8 }}
+              />
+            </div>
+            <div style={{ marginBottom: 16 }}>
+              {connected ? (
+                <div style={{
+                  padding: '12px 16px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 10,
+                  background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.25)',
+                }}>
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', animation: 'glowPulse 1.5s ease-in-out infinite', display: 'inline-block' }} />
+                  <span style={{ fontSize: 13.5, fontWeight: 600, color: '#34D399' }}>📱 Phone connected! Keep this page open.</span>
+                </div>
+              ) : (
+                <div style={{
+                  padding: '12px 16px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 10,
+                  background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)',
+                }}>
+                  <div style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid rgba(245,158,11,0.3)', borderTopColor: '#F59E0B', animation: 'spin 0.8s linear infinite' }} />
+                  <span style={{ fontSize: 13.5, color: '#FCD34D' }}>Waiting for phone to connect…</span>
+                </div>
+              )}
+            </div>
+            <button onClick={onGenerate} disabled={qrLoading} style={{
+              background: 'none', border: 'none', cursor: 'pointer',
+              fontSize: 12, color: 'var(--brand-light)', textDecoration: 'underline',
+            }}>
+              🔄 Regenerate QR
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ─── Step: Location ─────────────────────────────────────── */
+function StepLocation({ locationCheck, onStart }) {
+  return (
+    <div>
+      <p style={{ fontSize: 14, color: 'var(--text-2)', marginBottom: 24, lineHeight: 1.6 }}>
+        This test requires you to be within the allowed geographic boundary.
+        We'll use your device's GPS to verify your location.
+      </p>
+
+      {!locationCheck.permission && !locationCheck.checking && (
+        <div style={{ textAlign: 'center', padding: '24px' }}>
+          <div style={{
+            width: 80, height: 80, borderRadius: 20, margin: '0 auto 20px',
+            background: 'rgba(99,102,241,0.1)', border: '2px dashed rgba(99,102,241,0.3)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 36,
+          }}>📍</div>
+          <Btn onClick={onStart} variant="primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+            </svg>
+            Verify My Location
+          </Btn>
+        </div>
+      )}
+
+      {locationCheck.checking && (
+        <div style={{ textAlign: 'center', padding: '32px' }}>
+          <div style={{
+            width: 64, height: 64, borderRadius: '50%', margin: '0 auto 16px',
+            border: '3px solid var(--s5)', borderTopColor: '#6366F1',
+            animation: 'spin 1s linear infinite',
+          }} />
+          <p style={{ fontSize: 14, color: 'var(--text-2)' }}>Fetching your GPS coordinates…</p>
+        </div>
+      )}
+
+      {locationCheck.permission && !locationCheck.checking && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {locationCheck.verified ? (
+            <>
+              <div style={{
+                padding: '16px 18px', borderRadius: 14,
+                background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.22)',
+                display: 'flex', alignItems: 'center', gap: 12,
+              }}>
+                <div style={{
+                  width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+                  background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#34D399', marginBottom: 4 }}>Location verified ✓</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-3)', fontFamily: 'JetBrains Mono, monospace' }}>
+                    {locationCheck.latitude?.toFixed(6)}, {locationCheck.longitude?.toFixed(6)}
+                  </div>
+                </div>
+              </div>
+              <div style={{
+                padding: '12px 16px', borderRadius: 12,
+                background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.15)',
+                fontSize: 12.5, color: '#A5B4FC',
+              }}>
+                You are within the allowed radius. Your location will be re-verified at exam start.
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{
+                padding: '16px 18px', borderRadius: 14,
+                background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.22)',
+                display: 'flex', alignItems: 'center', gap: 12,
+              }}>
+                <div style={{
+                  width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+                  background: 'rgba(239,68,68,0.12)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20,
+                }}>⚠️</div>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#FCA5A5', marginBottom: 4 }}>Location verification failed</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>You may be outside the allowed area. Contact the recruiter if this is incorrect.</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'center' }}>
+                <Btn onClick={onStart} variant="ghost" size="sm">🔄 Try Again</Btn>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Step: Ready ────────────────────────────────────────── */
+function StepReady({ test, requirements, webcamCheck, secondCameraCheck, locationCheck, onStart, starting }) {
+  const completed = [
+    { label: 'Instructions read & agreed',      done: true },
+    { label: 'System compatibility checked',     done: true },
+    requirements?.webcam_required          && { label: 'Webcam verified',               done: webcamCheck.verified },
+    requirements?.second_camera_required   && { label: 'Secondary camera connected',    done: secondCameraCheck.verified },
+    requirements?.location_required        && { label: 'Location verified',              done: locationCheck.verified },
+  ].filter(Boolean);
+
+  return (
+    <div>
+      {/* Completion list */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
+        {completed.map((item, i) => (
+          <div key={i} style={{
+            display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderRadius: 10,
+            background: item.done ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.06)',
+            border: `1px solid ${item.done ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}`,
+          }}>
+            <div style={{
+              width: 22, height: 22, borderRadius: 6, flexShrink: 0,
+              background: item.done ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}>
+              {item.done
+                ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                : <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              }
+            </div>
+            <span style={{ fontSize: 13.5, fontWeight: 500, color: item.done ? '#34D399' : '#FCA5A5' }}>
+              {item.label}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* Final reminders */}
+      <div style={{
+        padding: '14px 16px', borderRadius: 12, marginBottom: 28,
+        background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.18)',
+      }}>
+        <p style={{ fontSize: 11, fontWeight: 700, color: '#F59E0B', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 10 }}>
+          Final Reminders
+        </p>
+        {[
+          'The countdown timer starts the moment you click Start Test',
+          'Do not close, refresh, or navigate away from the exam tab',
+          'Keep a stable internet connection for the full duration',
+        ].map((r, i) => (
+          <div key={i} style={{ fontSize: 13, color: '#FCD34D', marginBottom: 5, display: 'flex', gap: 8 }}>
+            <span style={{ flexShrink: 0 }}>•</span>{r}
+          </div>
+        ))}
+      </div>
+
+      <Btn onClick={onStart} loading={starting} variant="success" size="lg">
+        🚀 Start Test Now
+      </Btn>
+    </div>
+  );
+}
+
+/* ─── MAIN COMPONENT ─────────────────────────────────────── */
 const PreExamChecks = () => {
   const { testId } = useParams();
   const navigate = useNavigate();
@@ -18,941 +521,420 @@ const PreExamChecks = () => {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
-  const [loading, setLoading] = useState(true);
-  const [alert, setAlert] = useState(null);
-  const [test, setTest] = useState(null);
-  const [requirements, setRequirements] = useState(null);
+  const [loading, setLoading]       = useState(true);
+  const [test, setTest]             = useState(null);
+  const [requirements, setReqs]     = useState(null);
+  const [currentStepIndex, setStepIndex] = useState(0); // index into visibleSteps
+  const [error, setError]           = useState('');
+  const [starting, setStarting]     = useState(false);
+  const [agreed, setAgreed]         = useState(false);
 
-  // Verification states
-  const [systemCheck, setSystemCheck] = useState({
-    browser: false,
-    internet: false,
-    checked: false,
-  });
-  const [webcamCheck, setWebcamCheck] = useState({
-    permission: false,
-    verified: false,
-    checking: false,
-  });
-  const [locationCheck, setLocationCheck] = useState({
-    permission: false,
-    verified: false,
-    checking: false,
-    latitude: null,
-    longitude: null,
-  });
-  const [secondCameraCheck, setSecondCameraCheck] = useState({
-    verified: false,
-  });
-  const [qrData, setQrData] = useState(null);       // { mobileUrl }
-  const [qrLoading, setQrLoading] = useState(false);
-  const [secondCamConnected, setSecondCamConnected] = useState(false);
+  const [systemCheck,  setSystemCheck]  = useState({ browser: false, internet: false });
+  const [webcamCheck,  setWebcamCheck]  = useState({ permission: false, verified: false, checking: false });
+  const [locationCheck, setLocCheck]    = useState({ permission: false, verified: false, checking: false, latitude: null, longitude: null });
+  const [secondCamCheck, setSecCam]     = useState({ verified: false });
+  const [qrData, setQrData]            = useState(null);
+  const [qrLoading, setQrLoading]      = useState(false);
+  const [secondCamConnected, setSecConnected] = useState(false);
+
   const { socket, on, off } = useSocket();
 
-  const [currentStep, setCurrentStep] = useState(1); // 1: Instructions, 2: System, 3: Camera, 4: Second Camera, 5: Location, 6: Ready
-  const [agreedToRules, setAgreedToRules] = useState(false);
+  /* ── Compute visible steps from requirements ── */
+  const visibleSteps = STEPS.filter(s => {
+    if (s.key === 'webcam'     && requirements && !requirements.webcam_required)        return false;
+    if (s.key === 'second_cam' && requirements && !requirements.second_camera_required) return false;
+    if (s.key === 'location'   && requirements && !requirements.location_required)      return false;
+    return true;
+  });
+
+  const totalSteps  = visibleSteps.length;
+  const currentStep = visibleSteps[currentStepIndex]; // { id, key, label, icon }
+  const currentKey  = currentStep?.key;
+  const isLastStep  = currentStepIndex === totalSteps - 1;
 
   useEffect(() => {
-    loadRequirements();
-    return () => {
-      stopWebcam();
-    };
+    (async () => {
+      try {
+        const res = await examApi.verifyRequirements(testId);
+        setTest(res.data.test);
+        setReqs(res.data.requirements);
+        setSystemCheck({
+          browser: !!(navigator.mediaDevices?.getUserMedia && navigator.geolocation),
+          internet: navigator.onLine,
+        });
+      } catch (e) {
+        setError(e.response?.data?.message || 'Failed to load test');
+      } finally {
+        setLoading(false);
+      }
+    })();
+    return () => { stopWebcam(); };
   }, [testId]);
 
-  const loadRequirements = async () => {
-    try {
-      setLoading(true);
-      const response = await examApi.verifyRequirements(testId);
-      setTest(response.data.test);
-      setRequirements(response.data.requirements);
-
-      // Perform system checks immediately
-      performSystemChecks();
-    } catch (error) {
-      console.error('Load requirements error:', error);
-      setAlert({
-        type: 'error',
-        message: error.response?.data?.message || 'Failed to load test requirements',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const performSystemChecks = () => {
-    // Check browser compatibility
-    const browserCheck =
-      navigator.mediaDevices &&
-      navigator.mediaDevices.getUserMedia &&
-      navigator.geolocation;
-
-    // Check internet connection
-    const internetCheck = navigator.onLine;
-
-    setSystemCheck({
-      browser: browserCheck,
-      internet: internetCheck,
-      checked: true,
-    });
-  };
-  
   useEffect(() => {
     if (videoRef.current && streamRef.current) {
       videoRef.current.srcObject = streamRef.current;
-      videoRef.current.play().catch(err => console.log(err));
+      videoRef.current.play().catch(() => {});
     }
   }, [webcamCheck.permission]);
 
-  // Listen for secondary camera connection via socket
-  // Must be here (before any early returns) to follow Rules of Hooks
   useEffect(() => {
     if (!socket) return;
-    const handleSecondaryStatus = (data) => {
+    const handle = (data) => {
       if (data.status === 'connected') {
-        setSecondCamConnected(true);
-        setSecondCameraCheck({ verified: true });
-        setAlert({ type: 'success', message: '📱 Second camera connected successfully!' });
+        setSecConnected(true);
+        setSecCam({ verified: true });
         examApi.verifySecondCamera(testId, true).catch(() => {});
-      } else if (data.status === 'disconnected') {
-        setSecondCamConnected(false);
-        setSecondCameraCheck({ verified: false });
-        setAlert({ type: 'error', message: '📱 Second camera disconnected.' });
+      } else {
+        setSecConnected(false);
+        setSecCam({ verified: false });
       }
     };
-    on('secondary_camera_status', handleSecondaryStatus);
-    return () => off('secondary_camera_status', handleSecondaryStatus);
+    on('secondary_camera_status', handle);
+    return () => off('secondary_camera_status', handle);
   }, [socket]);
 
-  const startWebcamCheck = async () => {
-    setWebcamCheck({ ...webcamCheck, checking: true });
+  const stopWebcam = () => {
+    streamRef.current?.getTracks().forEach(t => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+  };
 
+  const startWebcam = async () => {
+    setWebcamCheck(p => ({ ...p, checking: true }));
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480 },
-        audio: false,
-      });
-
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-
-      setWebcamCheck({
-        permission: true,
-        verified: false,
-        checking: false,
-      });
-
-      setAlert({
-        type: 'success',
-        message: 'Webcam access granted! Please verify your camera feed.',
-      });
-    } catch (error) {
-      console.error('Webcam error:', error);
-      setWebcamCheck({
-        permission: false,
-        verified: false,
-        checking: false,
-      });
-
-      setAlert({
-        type: 'error',
-        message: 'Failed to access webcam. Please grant camera permission.',
-      });
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setWebcamCheck({ permission: true, verified: false, checking: false });
+    } catch {
+      setWebcamCheck({ permission: false, verified: false, checking: false });
+      setError('Could not access webcam. Please grant camera permission and try again.');
     }
   };
 
   const verifyWebcam = async () => {
     try {
       await examApi.verifyWebcam(testId, true);
-      setWebcamCheck({ ...webcamCheck, verified: true });
-      setAlert({
-        type: 'success',
-        message: 'Webcam verified successfully!',
-      });
-    } catch (error) {
-      setAlert({
-        type: 'error',
-        message: 'Failed to verify webcam',
-      });
-    }
+      setWebcamCheck(p => ({ ...p, verified: true }));
+    } catch { setError('Failed to verify webcam. Please try again.'); }
   };
 
-  const stopWebcam = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-  };
-
-  const startLocationCheck = () => {
-    setLocationCheck({ ...locationCheck, checking: true });
-
-    if (!navigator.geolocation) {
-      setAlert({
-        type: 'error',
-        message: 'Geolocation is not supported by your browser',
-      });
-      setLocationCheck({ ...locationCheck, checking: false });
-      return;
-    }
-
+  const startLocation = () => {
+    setLocCheck(p => ({ ...p, checking: true }));
     navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-
+      async ({ coords: { latitude, longitude } }) => {
         try {
           await examApi.verifyLocation(testId, latitude, longitude);
-
-          setLocationCheck({
-            permission: true,
-            verified: true,
-            checking: false,
-            latitude,
-            longitude,
-          });
-
-          setAlert({
-            type: 'success',
-            message: 'Location verified successfully!',
-          });
-        } catch (error) {
-          setLocationCheck({
-            permission: true,
-            verified: false,
-            checking: false,
-            latitude,
-            longitude,
-          });
-
-          setAlert({
-            type: 'error',
-            message: error.response?.data?.message || 'Location verification failed',
-          });
+          setLocCheck({ permission: true, verified: true, checking: false, latitude, longitude });
+        } catch (e) {
+          setLocCheck({ permission: true, verified: false, checking: false, latitude, longitude });
+          setError(e.response?.data?.message || 'Location outside allowed area.');
         }
       },
-      (error) => {
-        console.error('Location error:', error);
-        setLocationCheck({
-          permission: false,
-          verified: false,
-          checking: false,
-          latitude: null,
-          longitude: null,
-        });
-
-        setAlert({
-          type: 'error',
-          message: 'Failed to get location. Please grant location permission.',
-        });
+      () => {
+        setLocCheck(p => ({ ...p, checking: false, permission: false }));
+        setError('Could not get location. Please enable GPS and allow location access.');
       },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      }
+      { enableHighAccuracy: true, timeout: 10000 }
     );
   };
 
-  const handleStartTest = async () => {
-    // Validate all required checks
-    if (requirements.webcam_required && !webcamCheck.verified) {
-      setAlert({
-        type: 'error',
-        message: 'Please verify your webcam before starting the test',
-      });
-      return;
-    }
-
-    if (requirements.second_camera_required && !secondCameraCheck.verified) {
-      setAlert({
-        type: 'error',
-        message: 'Please connect your second camera before starting the test',
-      });
-      return;
-    }
-
-    if (requirements.location_required && !locationCheck.verified) {
-      setAlert({
-        type: 'error',
-        message: 'Please verify your location before starting the test',
-      });
-      return;
-    }
-
-    if (!agreedToRules) {
-      setAlert({
-        type: 'error',
-        message: 'Please agree to the test rules before starting',
-      });
-      return;
-    }
-
+  const generateQR = async () => {
+    setQrLoading(true); setQrData(null);
     try {
-      const response = await examApi.startTest(testId);
-
-      // Navigate to exam interface
-      navigate(`/candidate/tests/${testId}/exam`, {
-        state: response.data.data,
-      });
-    } catch (error) {
-      setAlert({
-        type: 'error',
-        message: error.response?.data?.message || 'Failed to start test',
-      });
-    }
+      const res = await examApi.getMobileCameraToken(testId);
+      setQrData(res.data);
+    } catch { setError('Failed to generate QR code.'); }
+    finally { setQrLoading(false); }
   };
 
-  const canProceedToNext = () => {
-    if (currentStep === 1) return agreedToRules;
-    if (currentStep === 2) return systemCheck.browser && systemCheck.internet;
-    if (currentStep === 3) return !requirements.webcam_required || webcamCheck.verified;
-    if (currentStep === 4) return !requirements.second_camera_required || secondCameraCheck.verified;
-    if (currentStep === 5) return !requirements.location_required || locationCheck.verified;
+  /* canNext — keyed off currentKey, only called for steps that ARE visible */
+  const canNext = () => {
+    if (currentKey === 'instructions') return agreed;
+    if (currentKey === 'system')       return systemCheck.browser && systemCheck.internet;
+    if (currentKey === 'webcam')       return webcamCheck.verified;
+    if (currentKey === 'second_cam')   return secondCamCheck.verified;
+    if (currentKey === 'location')     return locationCheck.verified;
     return true;
   };
 
-  const nextStep = () => {
-    if (canProceedToNext()) {
-      setCurrentStep(currentStep + 1);
-      setAlert(null);
+  const goNext = () => {
+    if (canNext()) {
+      setStepIndex(p => Math.min(totalSteps - 1, p + 1));
+      setError('');
+    } else {
+      setError('Please complete this step before continuing.');
     }
   };
 
-  const prevStep = () => {
-    if (currentStep > 1) {
-      setCurrentStep(currentStep - 1);
-      setAlert(null);
-    }
+  const goBack = () => {
+    setStepIndex(p => Math.max(0, p - 1));
+    setError('');
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <div className="spinner mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading test requirements...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!test) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-gray-600">Test not found</p>
-          <Button onClick={() => navigate('/candidate/dashboard')} className="mt-4">
-            Back to Dashboard
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-
-  // Generate QR code token for mobile second camera
-  const generateQR = async () => {
-    setQrLoading(true);
-    setQrData(null);
+  const handleStart = async () => {
+    setStarting(true);
     try {
-      const response = await examApi.getMobileCameraToken(testId);
-      setQrData(response.data);
-    } catch (error) {
-      setAlert({ type: 'error', message: 'Failed to generate QR code. Please try again.' });
-    } finally {
-      setQrLoading(false);
+      const res = await examApi.startTest(testId);
+      navigate(`/candidate/tests/${testId}/exam`, { state: res.data.data });
+    } catch (e) {
+      setError(e.response?.data?.message || 'Failed to start test. Try again.');
+      setStarting(false);
     }
   };
+
+  if (loading) return (
+    <div style={{ minHeight: '100vh', background: 'var(--s0)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ width: 48, height: 48, borderRadius: '50%', border: '3px solid var(--s5)', borderTopColor: '#6366F1', animation: 'spin 0.9s linear infinite', margin: '0 auto 16px' }} />
+        <p style={{ fontSize: 14, color: 'var(--text-2)' }}>Loading requirements…</p>
+      </div>
+      <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+    </div>
+  );
+
+  if (!test) return (
+    <div style={{ minHeight: '100vh', background: 'var(--s0)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ textAlign: 'center', color: 'var(--text-2)' }}>
+        <p style={{ fontSize: 16, marginBottom: 16 }}>Test not found.</p>
+        <Btn onClick={() => navigate('/candidate/dashboard')} variant="ghost">← Back to Dashboard</Btn>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white shadow">
-        <div className="container-custom py-6">
-          <h1 className="text-3xl font-bold text-gray-900">Pre-Exam Verification</h1>
-          <p className="mt-1 text-sm text-gray-600">{test.test_title}</p>
+    <div style={{ minHeight: '100vh', background: 'var(--s0)', display: 'flex', flexDirection: 'column' }}>
+      <style>{`
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes glowPulse { 0%,100%{opacity:0.5} 50%{opacity:1} }
+        @keyframes fadeUp { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+      `}</style>
+
+      {/* ── Top nav bar ── */}
+      <div style={{
+        height: 56, display: 'flex', alignItems: 'center',
+        justifyContent: 'space-between', padding: '0 28px',
+        background: 'var(--topbar-bg)', backdropFilter: 'blur(20px)',
+        borderBottom: '1px solid var(--border-1)',
+        position: 'sticky', top: 0, zIndex: 50, flexShrink: 0,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{
+            width: 28, height: 28, borderRadius: 8,
+            background: 'linear-gradient(135deg, #10B981, #059669)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>
+            </svg>
+          </div>
+          <div>
+            <div style={{ fontFamily: 'Syne, sans-serif', fontSize: 13, fontWeight: 700, color: 'var(--text-1)' }}>{test.test_title}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Pre-Exam Verification</div>
+          </div>
         </div>
-      </header>
+        <button onClick={() => navigate('/candidate/dashboard')} style={{
+          background: 'none', border: '1px solid var(--border-2)',
+          borderRadius: 8, padding: '5px 12px', cursor: 'pointer',
+          color: 'var(--text-3)', fontSize: 12, transition: 'all 0.2s',
+        }}
+        onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-1)'; }}
+        onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-3)'; }}
+        >
+          ← Dashboard
+        </button>
+      </div>
 
-      {/* Progress Steps */}
-      <div className="bg-white border-b">
-        <div className="container-custom py-4">
-          <div className="flex items-center justify-between">
-            <div className={`flex items-center ${currentStep >= 1 ? 'text-primary-600' : 'text-gray-400'}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 1 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
-                1
+      {/* ── Body: sidebar + content ── */}
+      <div style={{ flex: 1, display: 'flex', maxWidth: 1100, margin: '0 auto', width: '100%', padding: '32px 24px', gap: 32 }}>
+
+        {/* ── Left: step tracker ── */}
+        <div style={{ width: 220, flexShrink: 0 }}>
+          <div style={{
+            background: 'var(--s2)', border: '1px solid var(--border-1)',
+            borderRadius: 18, padding: '24px 20px', position: 'sticky', top: 88,
+          }}>
+            <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-3)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 20 }}>
+              Progress {currentStepIndex + 1}/{totalSteps}
+            </p>
+            {/* Progress bar */}
+            <div style={{ height: 4, background: 'var(--s4)', borderRadius: 2, marginBottom: 24, overflow: 'hidden' }}>
+              <div style={{
+                height: '100%', borderRadius: 2,
+                background: 'linear-gradient(90deg, #10B981, #6366F1)',
+                width: `${((currentStepIndex + 1) / totalSteps) * 100}%`,
+                transition: 'width 0.4s var(--ease-spring)',
+              }} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {visibleSteps.map((step, i) => {
+                const done   = i < currentStepIndex;
+                const active = i === currentStepIndex;
+                return (
+                  <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                      <div style={{
+                        width: 28, height: 28, borderRadius: 8, flexShrink: 0,
+                        background: done ? 'rgba(16,185,129,0.15)' : active ? 'rgba(99,102,241,0.15)' : 'var(--s3)',
+                        border: `1px solid ${done ? 'rgba(16,185,129,0.3)' : active ? 'rgba(99,102,241,0.3)' : 'var(--border-1)'}`,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        transition: 'all 0.3s',
+                        boxShadow: active ? '0 0 12px rgba(99,102,241,0.25)' : 'none',
+                      }}>
+                        {done
+                          ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                          : <span style={{ fontSize: 12 }}>{step.icon}</span>
+                        }
+                      </div>
+                      {i < visibleSteps.length - 1 && (
+                        <div style={{
+                          width: 1, height: 20, marginTop: 2,
+                          background: done ? 'rgba(16,185,129,0.3)' : 'var(--border-1)',
+                          transition: 'background 0.3s',
+                        }} />
+                      )}
+                    </div>
+                    <div style={{ paddingBottom: i < visibleSteps.length - 1 ? 20 : 0 }}>
+                      <div style={{
+                        fontSize: 12.5, fontWeight: active ? 700 : 500,
+                        color: done ? '#34D399' : active ? '#818CF8' : 'var(--text-3)',
+                        transition: 'color 0.3s',
+                      }}>
+                        {step.label}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Test info */}
+            <div style={{ marginTop: 24, paddingTop: 20, borderTop: '1px solid var(--border-1)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {[
+                  { icon: '⏱️', label: `${test.duration_minutes} min` },
+                  { icon: '📝', label: `${test.question_count ?? 0} questions` },
+                  { icon: '🎯', label: `${test.passing_percentage ?? 40}% to pass` },
+                ].map((m, i) => (
+                  <div key={i} style={{ display: 'flex', gap: 8, fontSize: 12, color: 'var(--text-3)', alignItems: 'center' }}>
+                    <span>{m.icon}</span>{m.label}
+                  </div>
+                ))}
               </div>
-              <span className="ml-2 text-sm font-medium">Instructions</span>
             </div>
+          </div>
+        </div>
 
-            <div className="flex-1 h-1 mx-4 bg-gray-300">
-              <div
-                className="h-full bg-primary-600 transition-all"
-                style={{ width: currentStep > 1 ? '100%' : '0%' }}
-              />
-            </div>
-
-            <div className={`flex items-center ${currentStep >= 2 ? 'text-primary-600' : 'text-gray-400'}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 2 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
-                2
+        {/* ── Right: step content ── */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{
+            background: 'var(--s2)', border: '1px solid var(--border-1)',
+            borderRadius: 20, overflow: 'hidden',
+            boxShadow: 'var(--shadow-lg)',
+            animation: 'fadeUp 0.35s both',
+            animationDelay: '50ms',
+          }}>
+            {/* Panel header */}
+            <div style={{
+              padding: '22px 28px',
+              borderBottom: '1px solid var(--border-1)',
+              background: 'var(--s1)',
+              display: 'flex', alignItems: 'center', gap: 14,
+            }}>
+              <div style={{
+                width: 40, height: 40, borderRadius: 11, flexShrink: 0,
+                background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18,
+              }}>
+                {currentStep?.icon}
               </div>
-              <span className="ml-2 text-sm font-medium">System Check</span>
-            </div>
-
-            <div className="flex-1 h-1 mx-4 bg-gray-300">
-              <div
-                className="h-full bg-primary-600 transition-all"
-                style={{ width: currentStep > 2 ? '100%' : '0%' }}
-              />
-            </div>
-
-            <div className={`flex items-center ${currentStep >= 3 ? 'text-primary-600' : 'text-gray-400'}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 3 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
-                3
+              <div>
+                <h2 style={{ fontFamily: 'Syne, sans-serif', fontSize: 18, fontWeight: 800, color: 'var(--text-1)', margin: 0, letterSpacing: '-0.02em' }}>
+                  {currentStep?.label}
+                </h2>
+                <p style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+                  Step {currentStepIndex + 1} of {totalSteps}
+                </p>
               </div>
-              <span className="ml-2 text-sm font-medium">Camera</span>
             </div>
 
-            <div className="flex-1 h-1 mx-4 bg-gray-300">
-              <div
-                className="h-full bg-primary-600 transition-all"
-                style={{ width: currentStep > 3 ? '100%' : '0%' }}
-              />
-            </div>
-
-            <div className={`flex items-center ${currentStep >= 4 ? 'text-primary-600' : 'text-gray-400'}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 4 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
-                4
+            {/* Error banner */}
+            {error && (
+              <div style={{
+                margin: '20px 28px 0', padding: '12px 16px', borderRadius: 10,
+                background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.2)',
+                display: 'flex', alignItems: 'flex-start', gap: 10,
+                animation: 'fadeUp 0.3s both',
+              }}>
+                <span style={{ fontSize: 14, flexShrink: 0, marginTop: 1 }}>⚠️</span>
+                <span style={{ fontSize: 13, color: '#FCA5A5', lineHeight: 1.5 }}>{error}</span>
+                <button onClick={() => setError('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', marginLeft: 'auto', fontSize: 16, lineHeight: 1, flexShrink: 0 }}>×</button>
               </div>
-              <span className="ml-2 text-sm font-medium">2nd Cam</span>
+            )}
+
+            {/* Step body — keyed by currentKey so it remounts on step change */}
+            <div style={{ padding: '28px 28px' }} key={currentKey}>
+              {currentKey === 'instructions' && (
+                <StepInstructions test={test} agreed={agreed} setAgreed={setAgreed} />
+              )}
+              {currentKey === 'system' && (
+                <StepSystem systemCheck={systemCheck} />
+              )}
+              {currentKey === 'webcam' && (
+                <StepWebcam
+                  webcamCheck={webcamCheck}
+                  videoRef={videoRef}
+                  onStart={startWebcam}
+                  onVerify={verifyWebcam}
+                  checking={webcamCheck.checking}
+                />
+              )}
+              {currentKey === 'second_cam' && (
+                <StepSecondCam
+                  qrData={qrData}
+                  qrLoading={qrLoading}
+                  connected={secondCamConnected}
+                  onGenerate={generateQR}
+                />
+              )}
+              {currentKey === 'location' && (
+                <StepLocation
+                  locationCheck={locationCheck}
+                  onStart={startLocation}
+                />
+              )}
+              {currentKey === 'ready' && (
+                <StepReady
+                  test={test}
+                  requirements={requirements}
+                  webcamCheck={webcamCheck}
+                  secondCameraCheck={secondCamCheck}
+                  locationCheck={locationCheck}
+                  onStart={handleStart}
+                  starting={starting}
+                />
+              )}
             </div>
 
-            <div className="flex-1 h-1 mx-4 bg-gray-300">
-              <div className="h-full bg-primary-600 transition-all" style={{ width: currentStep > 4 ? '100%' : '0%' }} />
-            </div>
-
-            <div className={`flex items-center ${currentStep >= 5 ? 'text-primary-600' : 'text-gray-400'}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 5 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
-                5
+            {/* Navigation footer — hidden on last step (Ready) */}
+            {!isLastStep && (
+              <div style={{
+                padding: '18px 28px', borderTop: '1px solid var(--border-1)',
+                background: 'var(--s1)',
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              }}>
+                <Btn onClick={goBack} variant="ghost" disabled={currentStepIndex === 0}>
+                  ← Back
+                </Btn>
+                <Btn onClick={goNext} variant="primary" disabled={!canNext()}>
+                  Continue →
+                </Btn>
               </div>
-              <span className="ml-2 text-sm font-medium">Location</span>
-            </div>
-
-            <div className="flex-1 h-1 mx-4 bg-gray-300">
-              <div className="h-full bg-primary-600 transition-all" style={{ width: currentStep > 5 ? '100%' : '0%' }} />
-            </div>
-
-            <div className={`flex items-center ${currentStep >= 6 ? 'text-primary-600' : 'text-gray-400'}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${currentStep >= 6 ? 'bg-primary-600 text-white' : 'bg-gray-300'}`}>
-                6
-              </div>
-              <span className="ml-2 text-sm font-medium">Ready</span>
-            </div>
+            )}
           </div>
         </div>
       </div>
-
-      {/* Main Content */}
-      <main className="container-custom py-12">
-        {alert && (
-          <div className="mb-6">
-            <Alert
-              type={alert.type}
-              message={alert.message}
-              onClose={() => setAlert(null)}
-            />
-          </div>
-        )}
-
-        {/* Step 1: Instructions */}
-        {currentStep === 1 && (
-          <div className="card max-w-3xl mx-auto">
-            <h2 className="text-2xl font-bold text-gray-900 mb-4">Test Instructions</h2>
-
-            <div className="space-y-4 mb-6">
-              <div className="bg-blue-50 border-l-4 border-blue-500 p-4">
-                <h3 className="font-semibold text-blue-900 mb-2">Test Details</h3>
-                <ul className="space-y-1 text-sm text-blue-800">
-                  <li>• Duration: {test.duration_minutes} minutes</li>
-                  <li>• Total Questions: {test.question_count || 0}</li>
-                  <li>• Total Marks: {test.total_marks}</li>
-                  <li>• Passing Marks: {test.passing_percentage}%</li>
-                </ul>
-              </div>
-
-              <div className="bg-yellow-50 border-l-4 border-yellow-500 p-4">
-                <h3 className="font-semibold text-yellow-900 mb-2">Important Rules</h3>
-                <ul className="space-y-2 text-sm text-yellow-800">
-                  <li>✓ Do not switch tabs or windows during the test</li>
-                  <li>✓ Do not copy or paste from external sources</li>
-                  <li>✓ Ensure stable internet connection throughout</li>
-                  <li>✓ Answer all questions before submitting</li>
-                  {test.enable_webcam && <li>✓ Keep your camera on at all times</li>}
-                  {test.enable_location_tracking && <li>✓ Stay within the allowed location</li>}
-                  {test.enable_tab_monitoring && (
-                    <li>✓ Maximum {test.max_tab_switches} tab switches allowed</li>
-                  )}
-                </ul>
-              </div>
-
-              <div className="bg-red-50 border-l-4 border-red-500 p-4">
-                <h3 className="font-semibold text-red-900 mb-2">Violations</h3>
-                <p className="text-sm text-red-800">
-                  Any suspicious activity will be logged and may result in test disqualification.
-                  This includes tab switching, window changes, copy-paste attempts, and
-                  unauthorized materials.
-                </p>
-              </div>
-            </div>
-
-            <div className="border-t pt-4">
-              <label className="flex items-start space-x-3">
-                <input
-                  type="checkbox"
-                  checked={agreedToRules}
-                  onChange={(e) => setAgreedToRules(e.target.checked)}
-                  className="mt-1"
-                />
-                <span className="text-sm text-gray-700">
-                  I have read and understood all the test instructions and rules. I agree to
-                  follow them during the test.
-                </span>
-              </label>
-            </div>
-
-            <div className="flex justify-end mt-6">
-              <Button onClick={nextStep} disabled={!agreedToRules}>
-                Continue to System Check
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: System Check */}
-        {currentStep === 2 && (
-          <div className="card max-w-3xl mx-auto">
-            <h2 className="text-2xl font-bold text-gray-900 mb-6">System Compatibility Check</h2>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
-                <div className="flex items-center space-x-3">
-                  {systemCheck.browser ? (
-                    <svg className="w-6 h-6 text-green-500" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fillRule="evenodd"
-                        d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  ) : (
-                    <svg className="w-6 h-6 text-red-500" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fillRule="evenodd"
-                        d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  )}
-                  <div>
-                    <p className="font-medium text-gray-900">Browser Compatibility</p>
-                    <p className="text-sm text-gray-600">
-                      {systemCheck.browser
-                        ? 'Your browser supports all required features'
-                        : 'Your browser does not support required features'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
-                <div className="flex items-center space-x-3">
-                  {systemCheck.internet ? (
-                    <svg className="w-6 h-6 text-green-500" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fillRule="evenodd"
-                        d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  ) : (
-                    <svg className="w-6 h-6 text-red-500" fill="currentColor" viewBox="0 0 20 20">
-                      <path
-                        fillRule="evenodd"
-                        d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  )}
-                  <div>
-                    <p className="font-medium text-gray-900">Internet Connection</p>
-                    <p className="text-sm text-gray-600">
-                      {systemCheck.internet
-                        ? 'Connected to the internet'
-                        : 'No internet connection detected'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-between mt-8">
-              <Button variant="outline" onClick={prevStep}>
-                Back
-              </Button>
-              <Button
-                onClick={nextStep}
-                disabled={!systemCheck.browser || !systemCheck.internet}
-              >
-                Continue to Camera Check
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 3: Camera Check */}
-        {currentStep === 3 && (
-          <div className="card max-w-3xl mx-auto">
-            <h2 className="text-2xl font-bold text-gray-900 mb-6">
-              Webcam Verification
-              {!requirements.webcam_required && (
-                <span className="ml-2 text-sm font-normal text-gray-500">(Optional)</span>
-              )}
-            </h2>
-
-            {requirements.webcam_required ? (
-              <>
-                {!webcamCheck.permission ? (
-                  <div className="text-center py-8">
-                    <svg
-                      className="mx-auto h-16 w-16 text-gray-400 mb-4"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
-                      />
-                    </svg>
-                    <p className="text-gray-600 mb-6">
-                      Click the button below to grant webcam access
-                    </p>
-                    <Button
-                      onClick={startWebcamCheck}
-                      loading={webcamCheck.checking}
-                    >
-                      Enable Webcam
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="bg-gray-900 rounded-lg overflow-hidden">
-                      <video
-                        ref={videoRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        className="w-full"
-                        style={{ maxHeight: '400px' }}
-                      />
-                    </div>
-
-                    {!webcamCheck.verified && (
-                      <div className="text-center">
-                        <p className="text-sm text-gray-600 mb-4">
-                          Can you see yourself clearly? If yes, click verify.
-                        </p>
-                        <Button onClick={verifyWebcam}>Verify Camera</Button>
-                      </div>
-                    )}
-
-                    {webcamCheck.verified && (
-                      <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
-                        <p className="text-green-800 font-medium">
-                          ✓ Camera verified successfully!
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="text-center py-8">
-                <p className="text-gray-600">
-                  Webcam verification is not required for this test.
-                </p>
-              </div>
-            )}
-
-            <div className="flex justify-between mt-8">
-              <Button variant="outline" onClick={prevStep}>
-                Back
-              </Button>
-              <Button
-                onClick={nextStep}
-                disabled={requirements.webcam_required && !webcamCheck.verified}
-              >
-                Continue to Location Check
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 4: Second Camera */}
-        {currentStep === 4 && (
-          <div className="card max-w-3xl mx-auto">
-            <h2 className="text-2xl font-bold text-gray-900 mb-6">
-              Second Camera Setup
-              {!requirements.second_camera_required && (
-                <span className="ml-2 text-sm font-normal text-gray-500">(Optional)</span>
-              )}
-            </h2>
-
-            {requirements.second_camera_required ? (
-              <div className="space-y-6">
-                {/* Instructions */}
-                <div className="bg-blue-50 border-l-4 border-blue-500 p-4 rounded">
-                  <p className="text-sm text-blue-800 font-medium mb-1">How to connect your mobile phone:</p>
-                  <ol className="text-sm text-blue-700 space-y-1 list-decimal ml-4">
-                    <li>Click "Generate QR Code" below</li>
-                    <li>Scan the QR code with your phone camera</li>
-                    <li>Allow camera permission on your phone browser</li>
-                    <li>Keep the phone page open during the exam</li>
-                  </ol>
-                </div>
-
-                {/* QR Code section */}
-                <div className="text-center">
-                  {!qrData && (
-                    <button
-                      type="button"
-                      onClick={generateQR}
-                      disabled={qrLoading}
-                      className="px-6 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 font-medium"
-                    >
-                      {qrLoading ? 'Generating...' : '📱 Generate QR Code'}
-                    </button>
-                  )}
-
-                  {qrData && (
-                    <div className="space-y-4">
-                      <div className="inline-block p-4 bg-white border-2 border-gray-200 rounded-xl shadow">
-                        <img
-                          src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrData.mobileUrl)}`}
-                          alt="QR Code for second camera"
-                          className="w-48 h-48"
-                        />
-                      </div>
-
-                      <p className="text-xs text-gray-500 break-all max-w-xs mx-auto">
-                        {qrData.mobileUrl}
-                      </p>
-
-                      {/* Connection status */}
-                      {secondCamConnected ? (
-                        <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                          <p className="text-green-800 font-medium">✅ Second camera connected!</p>
-                          <p className="text-green-600 text-sm mt-1">Your phone is streaming. Keep the phone page open.</p>
-                        </div>
-                      ) : (
-                        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-                          <p className="text-yellow-800 font-medium">⏳ Waiting for phone to connect...</p>
-                          <p className="text-yellow-600 text-sm mt-1">Scan the QR code with your phone camera app.</p>
-                        </div>
-                      )}
-
-                      {/* Regenerate */}
-                      <button
-                        type="button"
-                        onClick={generateQR}
-                        disabled={qrLoading}
-                        className="text-sm text-primary-600 hover:underline"
-                      >
-                        🔄 Regenerate QR Code
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-8">
-                <p className="text-gray-600">Second camera is not required for this test.</p>
-              </div>
-            )}
-
-            <div className="flex justify-between mt-8">
-              <button
-                type="button"
-                onClick={prevStep}
-                className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                onClick={nextStep}
-                disabled={requirements.second_camera_required && !secondCameraCheck.verified}
-                className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Continue to Location Check
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 5: Location Check */}
-        {currentStep === 5 && (
-          <div className="card max-w-3xl mx-auto">
-            <h2 className="text-2xl font-bold text-gray-900 mb-6">
-              Location Verification
-              {!requirements.location_required && (
-                <span className="ml-2 text-sm font-normal text-gray-500">(Optional)</span>
-              )}
-            </h2>
-
-            {requirements.location_required ? (
-              <>
-                {!locationCheck.permission ? (
-                  <div className="text-center py-8">
-                    <svg
-                      className="mx-auto h-16 w-16 text-gray-400 mb-4"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
-                      />
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
-                      />
-                    </svg>
-                    <p className="text-gray-600 mb-6">
-                      Click the button below to verify your location
-                    </p>
-                    <Button
-                      onClick={startLocationCheck}
-                      loading={locationCheck.checking}
-                    >
-                      Verify Location
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {locationCheck.verified ? (
-                      <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                        <p className="text-green-800 font-medium text-center">
-                          ✓ Location verified successfully!
-                        </p>
-                        <p className="text-sm text-green-700 text-center mt-2">
-                          Lat: {locationCheck.latitude?.toFixed(6)}, Lng:{' '}
-                          {locationCheck.longitude?.toFixed(6)}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                        <p className="text-red-800 font-medium text-center">
-                          Location verification failed
-                        </p>
-                        <p className="text-sm text-red-700 text-center mt-2">
-                          Please try again or contact the test administrator
-                        </p>
-                        <div className="text-center mt-4">
-                          <Button onClick={startLocationCheck} size="sm">
-                            Retry
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="text-center py-8">
-                <p className="text-gray-600">
-                  Location verification is not required for this test.
-                </p>
-              </div>
-            )}
-
-            <div className="flex justify-between mt-8">
-              <Button variant="outline" onClick={prevStep}>
-                Back
-              </Button>
-              <Button
-                onClick={nextStep}
-                disabled={requirements.location_required && !locationCheck.verified}
-              >
-                Continue
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 6: Ready to Start */}
-        {currentStep === 6 && (
-          <div className="card max-w-3xl mx-auto">
-            <h2 className="text-2xl font-bold text-gray-900 mb-6 text-center">
-              All Set! Ready to Start
-            </h2>
-
-            <div className="space-y-4 mb-8">
-              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                <h3 className="font-semibold text-green-900 mb-2">Verification Complete</h3>
-                <ul className="space-y-1 text-sm text-green-800">
-                  <li>✓ Test instructions read and agreed</li>
-                  <li>✓ System compatibility verified</li>
-                  {requirements.webcam_required && <li>✓ Webcam verified</li>}
-                  {requirements.second_camera_required && <li>✓ Second camera connected</li>}
-                  {requirements.location_required && <li>✓ Location verified</li>}
-                </ul>
-              </div>
-
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                <h3 className="font-semibold text-blue-900 mb-2">Test Summary</h3>
-                <div className="grid grid-cols-2 gap-2 text-sm text-blue-800">
-                  <div>Duration: {test.duration_minutes} minutes</div>
-                  <div>Questions: {test.question_count || 0}</div>
-                  <div>Total Marks: {test.total_marks}</div>
-                  <div>Passing: {test.passing_percentage}%</div>
-                </div>
-              </div>
-
-              <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-                <h3 className="font-semibold text-yellow-900 mb-2">⚠️ Final Reminders</h3>
-                <ul className="space-y-1 text-sm text-yellow-800">
-                  <li>• Make sure you have stable internet connection</li>
-                  <li>• Do not close or refresh this window</li>
-                  <li>• Keep your camera on if required</li>
-                  <li>• Stay within the allowed location</li>
-                  <li>• The timer will start immediately after clicking Start</li>
-                </ul>
-              </div>
-            </div>
-
-            <div className="flex justify-between">
-              <Button variant="outline" onClick={prevStep}>
-                Back
-              </Button>
-              <Button onClick={handleStartTest} size="lg">
-                Start Test Now
-              </Button>
-            </div>
-          </div>
-        )}
-      </main>
     </div>
   );
 };

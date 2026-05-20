@@ -109,6 +109,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth', require('./routes/authRoutes'));
+app.use('/api/org',  require('./routes/orgRoutes'));
 
 // User Management Routes (Admin only)
 app.use('/api/users', require('./routes/userRoutes'));

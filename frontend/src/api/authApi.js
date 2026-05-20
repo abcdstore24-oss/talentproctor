@@ -53,6 +53,22 @@ export const changePassword = async (passwords) => {
   return response.data;
 };
 
+
+export const verifyInviteToken = async (token) => {
+  const response = await axios.get(`/auth/invite/verify?token=${token}`);
+  return response.data;
+};
+
+export const acceptInviteApi = async (payload) => {
+  const response = await axios.post('/auth/invite/accept', payload);
+  return response.data;
+};
+
+export const registerOrg = async (payload) => {
+  const response = await axios.post('/auth/register-org', payload);
+  return response.data;
+};
+
 export default {
   register,
   login,

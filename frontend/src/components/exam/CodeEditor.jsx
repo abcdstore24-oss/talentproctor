@@ -1,6 +1,7 @@
 /**
- * Code Editor Component
- * Simple code editor with syntax highlighting and line numbers
+ * CodeEditor Component
+ * Simple code editor with header (language name + line count) and Tab key indentation.
+ * className → inline styles. All logic unchanged.
  */
 
 import { useEffect, useRef } from 'react';
@@ -8,61 +9,84 @@ import { useEffect, useRef } from 'react';
 const CodeEditor = ({ value, language, onChange, initialCode }) => {
   const textareaRef = useRef(null);
 
-  // Set initial code when language changes
+  // ── Set initial code when language changes — identical to original ──────────
   useEffect(() => {
     if (initialCode && !value) {
       onChange(initialCode);
     }
   }, [language, initialCode]);
 
-  const handleChange = (e) => {
-    onChange(e.target.value);
-  };
+  // ── Handlers — identical to original ───────────────────────────────────────
+  const handleChange = (e) => { onChange(e.target.value); };
 
   const handleTab = (e) => {
     if (e.key === 'Tab') {
       e.preventDefault();
-      const start = e.target.selectionStart;
-      const end = e.target.selectionEnd;
+      const start    = e.target.selectionStart;
+      const end      = e.target.selectionEnd;
       const newValue = value.substring(0, start) + '  ' + value.substring(end);
       onChange(newValue);
-      
-      // Set cursor position after tab
       setTimeout(() => {
         textareaRef.current.selectionStart = textareaRef.current.selectionEnd = start + 2;
       }, 0);
     }
   };
 
+  const langLabel = language ? language.charAt(0).toUpperCase() + language.slice(1) : 'Code Editor';
+  const lines     = value?.split('\n').length || 0;
+
   return (
-    <div className="border border-gray-300 rounded-lg overflow-hidden">
-      {/* Editor Header */}
-      <div className="bg-gray-100 border-b border-gray-300 px-4 py-2 flex items-center justify-between">
-        <span className="text-sm font-medium text-gray-700">
-          {language ? `${language.charAt(0).toUpperCase() + language.slice(1)}` : 'Code Editor'}
-        </span>
-        <span className="text-xs text-gray-500">
-          {value?.split('\n').length || 0} lines
+    <div style={{ border: '1px solid var(--border-2)', borderRadius: 12, overflow: 'hidden' }}>
+
+      {/* Header */}
+      <div style={{
+        background: 'var(--s1)',
+        borderBottom: '1px solid var(--border-1)',
+        padding: '8px 14px',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      }}>
+        <div style={{ display: 'flex', gap: 5 }}>
+          {['#FF5F57','#FEBC2E','#28C840'].map(c => (
+            <div key={c} style={{ width: 9, height: 9, borderRadius: '50%', background: c }} />
+          ))}
+          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginLeft: 6, fontFamily: 'JetBrains Mono, monospace' }}>
+            {langLabel}
+          </span>
+        </div>
+        <span style={{ fontSize: 11, color: 'var(--text-3)', fontFamily: 'JetBrains Mono, monospace' }}>
+          {lines} {lines === 1 ? 'line' : 'lines'}
         </span>
       </div>
 
-      {/* Editor Area */}
-      <div className="relative">
+      {/* Editor area */}
+      <div style={{ position: 'relative' }}>
         <textarea
           ref={textareaRef}
           value={value || ''}
           onChange={handleChange}
           onKeyDown={handleTab}
-          className="w-full h-96 p-4 font-mono text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary-500"
-          placeholder={`// Write your ${language || 'code'} here...\n// Use Tab for indentation`}
           spellCheck={false}
+          placeholder={`// Write your ${language || 'code'} here...\n// Use Tab for indentation`}
+          style={{
+            width: '100%', height: 384, padding: '14px 16px',
+            background: '#0D0E1C',
+            color: '#E2E8F0',
+            fontFamily: 'JetBrains Mono, monospace', fontSize: 13.5,
+            lineHeight: 1.65, resize: 'none',
+            border: 'none', outline: 'none',
+            boxSizing: 'border-box',
+          }}
         />
       </div>
 
-      {/* Editor Footer */}
-      <div className="bg-gray-50 border-t border-gray-300 px-4 py-2">
-        <p className="text-xs text-gray-600">
-          Tip: Use Tab for indentation, Ctrl+Enter to run (coming soon)
+      {/* Footer */}
+      <div style={{
+        background: 'var(--s1)',
+        borderTop: '1px solid var(--border-1)',
+        padding: '6px 14px',
+      }}>
+        <p style={{ fontSize: 11, color: 'var(--text-3)', fontFamily: 'JetBrains Mono, monospace' }}>
+          Tab → indent · Ctrl+A → select all
         </p>
       </div>
     </div>

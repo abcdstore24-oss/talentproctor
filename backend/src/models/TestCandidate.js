@@ -85,10 +85,11 @@ class TestCandidate {
         t.show_results_immediately,
         t.passing_percentage,
         u.full_name as recruiter_name,
-        u.organization as recruiter_organization
+        o.name as recruiter_organization
       FROM test_candidates tc
       JOIN tests t ON tc.test_id = t.test_id
       JOIN users u ON t.recruiter_id = u.user_id
+      LEFT JOIN organizations o ON u.org_id = o.org_id
       WHERE tc.candidate_id = ?
         AND t.status IN ('scheduled', 'active', 'completed')
       ORDER BY t.start_time DESC

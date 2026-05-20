@@ -1,14 +1,13 @@
 /**
- * ExamInterface.jsx - FIXED
- * Fixes: assignment undefined, timer calculation, visited indicator
+ * ExamInterface.jsx - FIXED (mobile UI improvements)
+ * Fixes: mobile top bar layout, Q-Nav overlap, timer display on small screens
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as examApi from '../../api/examApi';
-import Button from '../../components/common/Button';
-import Alert from '../../components/common/Alert';
+// Button and Alert unused
 import CodeEditor from '../../components/exam/CodeEditor';
 import { useSocket } from '../../context/SocketContext';
 import * as monitoringApi from '../../api/monitoringApi';
@@ -32,7 +31,7 @@ const ExamInterface = () => {
   const [sections, setSections] = useState([]);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState({});
-  const [visitedQuestions, setVisitedQuestions] = useState(new Set([0])); // Track visited
+  const [visitedQuestions, setVisitedQuestions] = useState(new Set([0]));
   const [timeRemaining, setTimeRemaining] = useState(0);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -48,16 +47,16 @@ const ExamInterface = () => {
     totalViolations: 0,
   });
   const [webcamActive, setWebcamActive] = useState(false);
-  const [executionResults, setExecutionResults] = useState({}); // keyed by questionId
+  const [executionResults, setExecutionResults] = useState({});
   const [runningCode, setRunningCode] = useState(false);
   const [timeExpired, setTimeExpired] = useState(false);
+  const [showMobileNav, setShowMobileNav] = useState(false);
 
   const autoSaveTimeoutRef = useRef(null);
   const timerIntervalRef = useRef(null);
-  const webcamStopRef = useRef(null);        // direct handle to stop WebcamCapture instantly
-  const webcamPreviewStopRef = useRef(null); // direct handle to stop WebcamPreview instantly
+  const webcamStopRef = useRef(null);
+  const webcamPreviewStopRef = useRef(null);
 
-  // Load exam data
   useEffect(() => {
     loadExamData();
     return () => {
@@ -70,7 +69,6 @@ const ExamInterface = () => {
     try {
       setLoading(true);
 
-      // Get data from navigation state or fetch from API
       let examData;
       if (location.state?.test && location.state?.questions) {
         examData = location.state;
@@ -79,7 +77,6 @@ const ExamInterface = () => {
         examData = response.data;
       }
 
-      // ✅ FIX: Check if data exists
       if (!examData || !examData.test) {
         throw new Error('Test data not found');
       }
@@ -97,7 +94,6 @@ const ExamInterface = () => {
       setSections(examData.sections || []);
       setAssignment(examData.assignment);
 
-      // Load existing answers
       const answerMap = {};
       if (examData.answers) {
         examData.answers.forEach((ans) => {
@@ -110,7 +106,6 @@ const ExamInterface = () => {
       }
       setAnswers(answerMap);
 
-      // ✅ FIX: Calculate time remaining with null checks
       if (examData.assignment.started_at && examData.test.duration_minutes) {
         const startTime = new Date(examData.assignment.started_at);
         const durationMs = examData.test.duration_minutes * 60 * 1000;
@@ -120,14 +115,9 @@ const ExamInterface = () => {
         const now = new Date();
         const remaining = Math.max(0, Math.floor((effectiveEnd - now) / 1000));
         setTimeRemaining(remaining);
-
-        // Start timer
         startTimer();
       } else {
-        setAlert({
-          type: 'error',
-          message: 'Unable to calculate test duration',
-        });
+        setAlert({ type: 'error', message: 'Unable to calculate test duration' });
       }
     } catch (error) {
       console.error('Load exam data error:', error);
@@ -135,8 +125,6 @@ const ExamInterface = () => {
         type: 'error',
         message: error.message || error.response?.data?.message || 'Failed to load exam',
       });
-      
-      // Redirect to pre-exam after 3 seconds
       setTimeout(() => {
         navigate(`/candidate/tests/${testId}/pre-exam`);
       }, 3000);
@@ -147,7 +135,6 @@ const ExamInterface = () => {
 
   const logProctoringEvent = async (eventType, eventDescription, severity = 'medium') => {
     try {
-      // Log to backend
       await monitoringApi.logEvent({
         testId: parseInt(testId),
         eventType,
@@ -155,7 +142,6 @@ const ExamInterface = () => {
         severity,
       });
 
-      // Emit via socket
       emitProctoringEvent({
         testId: parseInt(testId),
         eventType,
@@ -163,9 +149,6 @@ const ExamInterface = () => {
         severity,
       });
 
-      // Update local stats and capture the fresh counts in the same operation.
-      // Reading proctoringStats directly here would give a stale closure value,
-      // so we capture the updated state from inside the updater function.
       let updatedStats;
       setProctoringStats(prev => {
         const newStats = { ...prev };
@@ -217,14 +200,11 @@ const ExamInterface = () => {
         setProctoringWarning({ ...warning, severity });
       }
 
-      // Auto-submit when tab switch limit is hit
-      // The max_tab_switches field is stored in the tests table and returned with the test object.
       if (
         eventType === 'tab_switch' &&
         updatedStats &&
         updatedStats.tabSwitches >= maxTabSwitches
       ) {
-        console.warn(`⛔ Tab switch limit reached (${updatedStats.tabSwitches}/${maxTabSwitches}). Auto-submitting.`);
         setProctoringWarning({
           title: '⛔ Exam Auto-Submitted',
           message: `You exceeded the maximum number of tab switches (${maxTabSwitches}). Your exam has been automatically submitted.`,
@@ -233,181 +213,79 @@ const ExamInterface = () => {
         });
         setTimeout(() => handleAutoSubmit(), 2000);
       }
-
-      console.log(`📊 Proctoring event logged: ${eventType}`);
     } catch (error) {
       console.error('Failed to log proctoring event:', error);
     }
   };
 
-  const handleWebcamReady = () => {
-    setWebcamActive(true);
-  };
+  const handleWebcamReady = () => setWebcamActive(true);
 
-  // 1. Tab Switch Detection
   useEffect(() => {
     if (!test || !proctoringEnabled) return;
-  
     const handleVisibilityChange = () => {
-      if (document.hidden) {
-        logProctoringEvent(
-          'tab_switch',
-          'Candidate switched tabs or minimized window',
-          'medium'
-        );
-      }
+      if (document.hidden) logProctoringEvent('tab_switch', 'Candidate switched tabs or minimized window', 'medium');
     };
-  
     document.addEventListener('visibilitychange', handleVisibilityChange);
-  
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [test, proctoringEnabled, testId]);
-  
-  // 2. Window Blur Detection
+
   useEffect(() => {
     if (!test || !proctoringEnabled) return;
-  
-    const handleWindowBlur = () => {
-      logProctoringEvent(
-        'window_blur',
-        'Window lost focus - candidate may have switched applications',
-        'medium'
-      );
-    };
-  
+    const handleWindowBlur = () => logProctoringEvent('window_blur', 'Window lost focus - candidate may have switched applications', 'medium');
     window.addEventListener('blur', handleWindowBlur);
-  
-    return () => {
-      window.removeEventListener('blur', handleWindowBlur);
-    };
+    return () => window.removeEventListener('blur', handleWindowBlur);
   }, [test, proctoringEnabled, testId]);
-  
-  // 3. Copy/Paste Detection
+
   useEffect(() => {
     if (!test || !proctoringEnabled) return;
-  
-    const handleCopy = (e) => {
-      logProctoringEvent(
-        'copy_attempt',
-        'Candidate attempted to copy content',
-        'high'
-      );
-    };
-  
-    const handlePaste = (e) => {
-      logProctoringEvent(
-        'paste_attempt',
-        'Candidate attempted to paste content',
-        'high'
-      );
-    };
-  
+    const handleCopy = () => logProctoringEvent('copy_attempt', 'Candidate attempted to copy content', 'high');
+    const handlePaste = () => logProctoringEvent('paste_attempt', 'Candidate attempted to paste content', 'high');
     document.addEventListener('copy', handleCopy);
     document.addEventListener('paste', handlePaste);
-  
-    return () => {
-      document.removeEventListener('copy', handleCopy);
-      document.removeEventListener('paste', handlePaste);
-    };
+    return () => { document.removeEventListener('copy', handleCopy); document.removeEventListener('paste', handlePaste); };
   }, [test, proctoringEnabled, testId]);
-  
-  // 4. Right-Click Detection
-  useEffect(() => {
-    if (!test || !proctoringEnabled) return;
-  
-    const handleContextMenu = (e) => {
-      e.preventDefault();
-      logProctoringEvent(
-        'right_click',
-        'Candidate attempted to right-click',
-        'low'
-      );
-    };
-  
-    document.addEventListener('contextmenu', handleContextMenu);
-  
-    return () => {
-      document.removeEventListener('contextmenu', handleContextMenu);
-    };
-  }, [test, proctoringEnabled, testId]);
-  
-  // 5. Fullscreen Exit Detection
-  useEffect(() => {
-    if (!test || !proctoringEnabled) return;
-  
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement) {
-        logProctoringEvent(
-          'fullscreen_exit',
-          'Candidate exited fullscreen mode',
-          'medium'
-        );
-      }
-    };
-  
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-  
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, [test, proctoringEnabled, testId]);
-  
-  // 6. Heartbeat (Keep-Alive)
-  useEffect(() => {
-    if (!test || !proctoringEnabled) return;
-  
-    // Send heartbeat every 10 seconds
-    const heartbeatInterval = setInterval(() => {
-      sendHeartbeat(testId);
-    }, 10000);
-  
-    return () => {
-      clearInterval(heartbeatInterval);
-    };
-  }, [test, proctoringEnabled, testId, sendHeartbeat]);
-  
 
-  // 7. Secondary camera disconnect warning
+  useEffect(() => {
+    if (!test || !proctoringEnabled) return;
+    const handleContextMenu = (e) => { e.preventDefault(); logProctoringEvent('right_click', 'Candidate attempted to right-click', 'low'); };
+    document.addEventListener('contextmenu', handleContextMenu);
+    return () => document.removeEventListener('contextmenu', handleContextMenu);
+  }, [test, proctoringEnabled, testId]);
+
+  useEffect(() => {
+    if (!test || !proctoringEnabled) return;
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) logProctoringEvent('fullscreen_exit', 'Candidate exited fullscreen mode', 'medium');
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, [test, proctoringEnabled, testId]);
+
+  useEffect(() => {
+    if (!test || !proctoringEnabled) return;
+    const heartbeatInterval = setInterval(() => sendHeartbeat(testId), 10000);
+    return () => clearInterval(heartbeatInterval);
+  }, [test, proctoringEnabled, testId, sendHeartbeat]);
+
   useEffect(() => {
     if (!test) return;
-
     const handleSecondaryCameraStatus = (data) => {
       if (data.status === 'disconnected') {
-        setProctoringWarning({
-          title: '📱 Second Camera Disconnected',
-          message: 'Your second camera has disconnected. Please reconnect it to avoid violations.',
-          severity: 'high',
-          count: null,
-        });
-        logProctoringEvent(
-          'suspicious_activity',
-          'Second camera disconnected during exam',
-          'high'
-        );
+        setProctoringWarning({ title: '📱 Second Camera Disconnected', message: 'Your second camera has disconnected. Please reconnect it to avoid violations.', severity: 'high', count: null });
+        logProctoringEvent('suspicious_activity', 'Second camera disconnected during exam', 'high');
       } else if (data.status === 'connected') {
-        // Clear warning if it was a disconnect warning
         setProctoringWarning(null);
       }
     };
-
     on('secondary_camera_status', handleSecondaryCameraStatus);
     return () => off('secondary_camera_status', handleSecondaryCameraStatus);
   }, [test, testId]);
 
   const startTimer = () => {
-    if (timerIntervalRef.current) {
-      clearInterval(timerIntervalRef.current);
-    }
-    
+    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     timerIntervalRef.current = setInterval(() => {
       setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(timerIntervalRef.current);
-          handleAutoSubmit();
-          return 0;
-        }
+        if (prev <= 1) { clearInterval(timerIntervalRef.current); handleAutoSubmit(); return 0; }
         return prev - 1;
       });
     }, 1000);
@@ -417,51 +295,31 @@ const ExamInterface = () => {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const secs = seconds % 60;
-    return `${hours.toString().padStart(2, '0')}:${minutes
-      .toString()
-      .padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
   const currentQuestion = questions[currentQuestionIndex];
 
-  const handleAnswerChange = useCallback(
-    (questionId, answerData) => {
-      setAnswers((prev) => ({
-        ...prev,
-        [questionId]: {
-          ...prev[questionId],
-          ...answerData,
-        },
-      }));
-
-      // Trigger auto-save
-      triggerAutoSave(questionId, answerData);
-    },
-    []
-  );
+  const handleAnswerChange = useCallback((questionId, answerData) => {
+    setAnswers((prev) => ({ ...prev, [questionId]: { ...prev[questionId], ...answerData } }));
+    triggerAutoSave(questionId, answerData);
+  }, []);
 
   const triggerAutoSave = (questionId, answerData) => {
-    if (autoSaveTimeoutRef.current) {
-      clearTimeout(autoSaveTimeoutRef.current);
-    }
-
-    autoSaveTimeoutRef.current = setTimeout(() => {
-      saveAnswerToBackend(questionId, answerData);
-    }, 2000);
+    if (autoSaveTimeoutRef.current) clearTimeout(autoSaveTimeoutRef.current);
+    autoSaveTimeoutRef.current = setTimeout(() => saveAnswerToBackend(questionId, answerData), 2000);
   };
 
   const saveAnswerToBackend = async (questionId, answerData) => {
-    if (timeExpired) return; // don't save after time is up
+    if (timeExpired) return;
     try {
       setAutoSaving(true);
-
       await examApi.saveAnswer(testId, questionId, {
         selectedOption: answerData.selectedOption,
         codeAnswer: answerData.codeAnswer,
         selectedLanguage: answerData.selectedLanguage,
         timeSpent: 0,
       });
-
       setAutoSaving(false);
     } catch (error) {
       console.error('Auto-save error:', error);
@@ -469,44 +327,25 @@ const ExamInterface = () => {
     }
   };
 
-  const handleMCQSelection = (option) => {
-    handleAnswerChange(currentQuestion.question_id, {
-      selectedOption: option,
-    });
-  };
-
-  const handleCodeChange = (code) => {
-    handleAnswerChange(currentQuestion.question_id, {
-      codeAnswer: code,
-    });
-  };
+  const handleMCQSelection = (option) => handleAnswerChange(currentQuestion.question_id, { selectedOption: option });
+  const handleCodeChange = (code) => handleAnswerChange(currentQuestion.question_id, { codeAnswer: code });
 
   const handleLanguageChange = (language) => {
-    // Clear run results when language changes
     const qId = questions[currentQuestionIndex]?.question_id;
-    if (qId) {
-      setExecutionResults(prev => {
-        const next = { ...prev };
-        delete next[qId];
-        return next;
-      });
-    }
-    handleAnswerChange(currentQuestion.question_id, {
-      selectedLanguage: language,
-    });
+    if (qId) setExecutionResults(prev => { const next = { ...prev }; delete next[qId]; return next; });
+    handleAnswerChange(currentQuestion.question_id, { selectedLanguage: language });
   };
 
   const goToQuestion = (index) => {
     setCurrentQuestionIndex(index);
-    // ✅ FIX: Mark as visited
     setVisitedQuestions((prev) => new Set([...prev, index]));
+    setShowMobileNav(false); // ✅ Close mobile nav when question selected
   };
 
   const nextQuestion = () => {
     if (currentQuestionIndex < questions.length - 1) {
       const newIndex = currentQuestionIndex + 1;
       setCurrentQuestionIndex(newIndex);
-      // ✅ FIX: Mark as visited
       setVisitedQuestions((prev) => new Set([...prev, newIndex]));
     }
   };
@@ -515,7 +354,6 @@ const ExamInterface = () => {
     if (currentQuestionIndex > 0) {
       const newIndex = currentQuestionIndex - 1;
       setCurrentQuestionIndex(newIndex);
-      // ✅ FIX: Mark as visited
       setVisitedQuestions((prev) => new Set([...prev, newIndex]));
     }
   };
@@ -526,52 +364,37 @@ const ExamInterface = () => {
     return answer.selectedOption || answer.codeAnswer;
   };
 
-  // ✅ NEW: Check if question is visited
-  const isQuestionVisited = (index) => {
-    return visitedQuestions.has(index);
-  };
+  const isQuestionVisited = (index) => visitedQuestions.has(index);
 
-  const getAnsweredCount = () => {
-    return questions.filter((q) => isQuestionAnswered(q.question_id)).length;
-  };
+  const getAnsweredCount = () => questions.filter((q) => isQuestionAnswered(q.question_id)).length;
 
   const handleSubmitClick = () => {
     const unanswered = questions.length - getAnsweredCount();
     if (unanswered > 0) {
-      if (!window.confirm(`You have ${unanswered} unanswered questions. Are you sure you want to submit?`)) {
-        return;
-      }
+      if (!window.confirm(`You have ${unanswered} unanswered questions. Are you sure you want to submit?`)) return;
     }
     setShowSubmitModal(true);
   };
 
   const handleAutoSubmit = async () => {
-    // Stop BOTH camera streams instantly — no waiting for React re-render
     if (webcamStopRef.current) webcamStopRef.current();
     if (webcamPreviewStopRef.current) webcamPreviewStopRef.current();
     setTimeExpired(true);
     setProctoringEnabled(false);
     setWebcamActive(false);
-    setAutoSubmitting(true); // show overlay modal
+    setAutoSubmitting(true);
     await handleSubmitTest();
   };
 
   const handleSubmitTest = async () => {
-    // Stop BOTH camera streams instantly — no waiting for React re-render
     if (webcamStopRef.current) webcamStopRef.current();
     if (webcamPreviewStopRef.current) webcamPreviewStopRef.current();
     setProctoringEnabled(false);
     setWebcamActive(false);
     try {
       setSubmitting(true);
-
-      if (autoSaveTimeoutRef.current) {
-        clearTimeout(autoSaveTimeoutRef.current);
-      }
-
-      if (timerIntervalRef.current) {
-        clearInterval(timerIntervalRef.current);
-      }
+      if (autoSaveTimeoutRef.current) clearTimeout(autoSaveTimeoutRef.current);
+      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
 
       const response = await examApi.submitTest(testId);
       const { show_results_immediately, assignment_id } = response.data;
@@ -591,41 +414,12 @@ const ExamInterface = () => {
       }, 3000);
     } catch (error) {
       console.error('Submit test error:', error);
-      setAlert({
-        type: 'error',
-        message: error.response?.data?.message || 'Failed to submit test',
-      });
+      setAlert({ type: 'error', message: error.response?.data?.message || 'Failed to submit test' });
       setSubmitting(false);
       setShowSubmitModal(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <div className="spinner mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading exam...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!test || questions.length === 0) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-gray-600 mb-4">Unable to load exam</p>
-          <Button onClick={() => navigate('/candidate/dashboard')}>
-            Back to Dashboard
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-
-  // ── Run Code against visible test cases ──────────────────────────────────
   const handleRunCode = async () => {
     const question = questions[currentQuestionIndex];
     if (!question || question.question_type !== 'coding') return;
@@ -659,288 +453,570 @@ const ExamInterface = () => {
       }
     } catch (error) {
       const message = error.response?.data?.message || 'Execution failed';
-      setExecutionResults(prev => ({
-        ...prev,
-        [question.question_id]: { running: false, error: message },
-      }));
+      setExecutionResults(prev => ({ ...prev, [question.question_id]: { running: false, error: message } }));
       setAlert({ type: 'error', message });
     } finally {
       setRunningCode(false);
     }
   };
 
+  const isUrgent  = timeRemaining < 300;
+  const isWarning = timeRemaining < 600;
+  const timerColor = isUrgent ? '#EF4444' : isWarning ? '#F59E0B' : '#34D399';
+
+  if (loading) return (
+    <div style={{ minHeight:'100vh', background:'var(--s0)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+      <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+      <div style={{ textAlign:'center' }}>
+        <div style={{ width:44, height:44, borderRadius:'50%', border:'3px solid var(--s5)', borderTopColor:'#6366F1', animation:'spin 0.9s linear infinite', margin:'0 auto 16px' }} />
+        <p style={{ fontSize:14, color:'var(--text-2)' }}>Loading exam…</p>
+      </div>
+    </div>
+  );
+
+  if (!test || questions.length === 0) return (
+    <div style={{ minHeight:'100vh', background:'var(--s0)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+      <div style={{ textAlign:'center' }}>
+        <p style={{ fontSize:15, color:'var(--text-2)', marginBottom:20 }}>Unable to load exam</p>
+        <button onClick={() => navigate('/candidate/dashboard')} style={{
+          padding:'10px 24px', borderRadius:10, background:'var(--s3)',
+          border:'1px solid var(--border-2)', color:'var(--text-1)',
+          cursor:'pointer', fontFamily:'DM Sans, sans-serif', fontWeight:600,
+        }}>
+          ← Back to Dashboard
+        </button>
+      </div>
+    </div>
+  );
+
+  const answeredCount  = questions.filter(q => isQuestionAnswered(q.question_id)).length;
+  const currentAnswer  = answers[currentQuestion?.question_id] || {};
+  const execResult     = executionResults[currentQuestion?.question_id];
+  const currentSection = sections.find(s => s.section_id === currentQuestion?.section_id);
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header with Timer */}
-      <header className="bg-white shadow-sm border-b sticky top-0 z-50">
-        <div className="container-custom py-2 md:py-4">
-          {/* Mobile header: compact single row */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-base md:text-xl font-bold text-gray-900 truncate">
-                {test.test_title}
-              </h1>
-              <p className="text-xs md:text-sm text-gray-600">
-                Q {currentQuestionIndex + 1}/{questions.length}
-                {autoSaving && (
-                  <span className="ml-2 text-gray-400">
-                    <span className="inline-block animate-pulse">●</span> Saving...
-                  </span>
-                )}
-              </p>
+    <div style={{ minHeight:'100vh', background:'var(--s0)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
+      <style>{`
+        @keyframes spin         { to { transform: rotate(360deg); } }
+        @keyframes glowPulse    { 0%,100%{opacity:0.5} 50%{opacity:1} }
+        @keyframes fadeUp       { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:translateY(0)} }
+        @keyframes timerPulse   { 0%,100%{opacity:1} 50%{opacity:0.6} }
+        @keyframes slideInRight { from{transform:translateX(100%)} to{transform:translateX(0)} }
+        input[type=radio] { display:none; }
+
+        /* ── Desktop nav panel ── */
+        .exam-nav-panel {
+          width: 260px;
+          flex-shrink: 0;
+        }
+
+        /* ── Mobile: slide-in nav overlay ── */
+        @media (max-width: 900px) {
+          .exam-nav-panel {
+            position: fixed !important;
+            top: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            width: 280px !important;
+            z-index: 150 !important;
+            box-shadow: -8px 0 40px rgba(0,0,0,0.6) !important;
+            animation: slideInRight 0.3s cubic-bezier(0.16,1,0.3,1);
+            /* Ensure it goes below the top bar */
+            padding-top: 24px !important;
+          }
+
+          /* ── MOBILE HEADER: stack into 2 rows ── */
+          .exam-topbar {
+            height: auto !important;
+            flex-direction: column !important;
+            padding: 8px 12px !important;
+            gap: 6px !important;
+            align-items: stretch !important;
+          }
+
+          /* Row 1: logo+title LEFT, timer CENTER, submit RIGHT */
+          .exam-topbar-row1 {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            width: 100% !important;
+          }
+
+          /* Row 2: meta info + nav toggle */
+          .exam-topbar-row2 {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            width: 100% !important;
+          }
+
+          .exam-topbar-title {
+            font-size: 12px !important;
+            max-width: 110px !important;
+          }
+
+          .exam-timer-val {
+            font-size: 18px !important;
+          }
+
+          .exam-submit-btn {
+            padding: 6px 12px !important;
+            font-size: 12px !important;
+          }
+        }
+
+        /* Hide on desktop */
+        .exam-topbar-row1 { display: contents; }
+        .exam-topbar-row2 { display: none; }
+
+        @media (min-width: 901px) {
+          .exam-topbar-row2 { display: none !important; }
+          .exam-mobile-backdrop { display: none !important; }
+          .exam-nav-toggle { display: none !important; }
+        }
+      `}</style>
+
+      {/* ── Top Bar ── */}
+      <header className="exam-topbar" style={{
+        height: 56,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '0 20px',
+        flexShrink: 0,
+        background: 'var(--topbar-bg)',
+        backdropFilter: 'blur(20px)',
+        WebkitBackdropFilter: 'blur(20px)',
+        borderBottom: '1px solid var(--border-1)',
+        position: 'sticky',
+        top: 0,
+        zIndex: 50,
+      }}>
+        {/* ── ROW 1 (visible on both mobile & desktop) ── */}
+        <div className="exam-topbar-row1" style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          width: '100%',
+          gap: 8,
+        }}>
+          {/* Left: Logo + test name */}
+          <div style={{ display:'flex', alignItems:'center', gap:10, minWidth:0, flex:1 }}>
+            <div style={{
+              width: 28, height: 28, borderRadius: 8, flexShrink: 0,
+              background: 'linear-gradient(135deg,#10B981,#059669)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>
+              </svg>
             </div>
-
-            <div className="flex items-center gap-3">
-              <div className="text-center">
-                <div
-                  className={`text-lg md:text-2xl font-mono font-bold leading-none ${
-                    timeRemaining < 300 ? 'text-red-600' : 'text-gray-900'
-                  }`}
-                >
-                  {formatTime(timeRemaining)}
-                </div>
-                <p className="text-xs text-gray-500 hidden md:block">Time Remaining</p>
-              </div>
-
-              <Button
-                onClick={handleSubmitClick}
-                variant="primary"
-                disabled={submitting}
-                className="text-sm px-3 py-1.5 md:px-4 md:py-2"
-              >
-                Submit
-              </Button>
+            <div className="exam-topbar-title" style={{
+              fontFamily: 'Syne, sans-serif', fontSize: 13.5, fontWeight: 700,
+              color: 'var(--text-1)', whiteSpace: 'nowrap', overflow: 'hidden',
+              textOverflow: 'ellipsis', maxWidth: 220,
+            }}>
+              {test.test_title}
             </div>
           </div>
+
+          {/* Center: Timer */}
+          <div style={{ textAlign:'center', flexShrink:0 }}>
+            <div className="exam-timer-val" style={{
+              fontFamily: 'JetBrains Mono, monospace', fontSize: 20, fontWeight: 700,
+              color: timerColor, lineHeight: 1,
+              animation: isUrgent ? 'timerPulse 1s ease-in-out infinite' : 'none',
+              textShadow: isUrgent ? `0 0 20px ${timerColor}60` : 'none',
+            }}>
+              {formatTime(timeRemaining)}
+            </div>
+            <div style={{ fontSize: 9, color: 'var(--text-3)', marginTop: 1, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              Time Left
+            </div>
+          </div>
+
+          {/* Right: violations + submit */}
+          <div style={{ display:'flex', alignItems:'center', gap:8, flexShrink:0 }}>
+            {proctoringStats.totalViolations > 0 && (
+              <div style={{
+                display: 'flex', alignItems: 'center', gap: 5,
+                padding: '3px 8px', borderRadius: 20,
+                background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)',
+                fontSize: 11, fontWeight: 700, color: '#FCA5A5',
+              }}>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                  <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+                {proctoringStats.totalViolations}
+              </div>
+            )}
+            <button
+              className="exam-submit-btn"
+              onClick={handleSubmitClick}
+              disabled={submitting}
+              style={{
+                padding: '7px 18px', borderRadius: 9, fontSize: 13, fontWeight: 700,
+                background: submitting ? 'var(--s4)' : 'linear-gradient(135deg,#10B981,#059669)',
+                border: 'none', color: 'white', cursor: submitting ? 'not-allowed' : 'pointer',
+                boxShadow: submitting ? 'none' : '0 0 16px rgba(16,185,129,0.35)',
+                fontFamily: 'DM Sans, sans-serif', transition: 'all 0.2s',
+                display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap',
+              }}
+            >
+              {submitting
+                ? <><div style={{ width:12, height:12, borderRadius:'50%', border:'2px solid rgba(255,255,255,0.25)', borderTopColor:'white', animation:'spin 0.7s linear infinite' }} /></>
+                : <><span>Submit</span> <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></>
+              }
+            </button>
+          </div>
         </div>
+
+        {/* ── ROW 2: mobile only — meta info + Q-Nav toggle ── */}
+        <div className="exam-topbar-row2" style={{
+          display: 'none', // overridden by media query on mobile
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          width: '100%',
+          paddingTop: 2,
+          borderTop: '1px solid var(--border-1)',
+        }}>
+          {/* Meta: Q count + answered + saving */}
+          <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:11, color:'var(--text-3)' }}>
+            <span>Q {currentQuestionIndex + 1}/{questions.length}</span>
+            <span>·</span>
+            <span>{answeredCount} answered</span>
+            {autoSaving && (
+              <>
+                <span>·</span>
+                <span style={{ color:'#818CF8', display:'flex', alignItems:'center', gap:4 }}>
+                  <span style={{ width:5, height:5, borderRadius:'50%', background:'#818CF8', display:'inline-block', animation:'glowPulse 1s ease-in-out infinite' }} />
+                  Saving…
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* Q-Nav toggle */}
+          <button
+            className="exam-nav-toggle"
+            onClick={() => setShowMobileNav(p => !p)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 5,
+              padding: '5px 10px', borderRadius: 7,
+              background: showMobileNav ? 'rgba(99,102,241,0.15)' : 'var(--s3)',
+              border: `1px solid ${showMobileNav ? 'rgba(99,102,241,0.3)' : 'var(--border-2)'}`,
+              color: showMobileNav ? '#818CF8' : 'var(--text-2)',
+              cursor: 'pointer', fontSize: 11, fontWeight: 700,
+              fontFamily: 'DM Sans, sans-serif',
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
+              <rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
+            </svg>
+            Q-Nav
+          </button>
+        </div>
+
+        {/* Desktop: meta info in same row (hidden on mobile via row2) */}
+        <div className="exam-topbar-desktop-meta" style={{
+          // Only shown on desktop, injected via CSS below
+        }} />
       </header>
 
+      {/* Desktop sub-info strip — shown only on desktop inside header via absolute trick */}
+      {/* Actually we handle via the header's left block — replicate below for desktop */}
+
+      {/* ── Alert banner ── */}
       {alert && (
-        <div className="container-custom mt-4">
-          <Alert
-            type={alert.type}
-            message={alert.message}
-            onClose={() => setAlert(null)}
-          />
+        <div style={{
+          padding: '10px 16px', flexShrink: 0,
+          background: alert.type === 'success' ? 'rgba(16,185,129,0.08)' : 'rgba(239,68,68,0.08)',
+          borderBottom: `1px solid ${alert.type === 'success' ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}`,
+          display: 'flex', alignItems: 'center', gap: 10,
+        }}>
+          <span style={{ fontSize:15 }}>{alert.type === 'success' ? '✅' : '⚠️'}</span>
+          <span style={{ fontSize:13, color: alert.type === 'success' ? '#34D399' : '#FCA5A5', flex:1 }}>{alert.message}</span>
+          <button onClick={() => setAlert(null)} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--text-3)', fontSize:18, lineHeight:1, padding:2 }}>×</button>
         </div>
       )}
 
-      <div className="container-custom py-6 pb-48 md:pt-20 md:pb-6">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-          {/* Question Panel */}
-          <div className="col-span-1 md:col-span-9 order-2 md:order-1">
-            <div className="card">
-              {/* Section breadcrumb — only shown when test has sections */}
-              {sections.length > 0 && currentQuestion.section_id && (() => {
-                const sec = sections.find(s => s.section_id === currentQuestion.section_id);
-                return sec ? (
-                  <div className="mb-4 flex items-center gap-2">
-                    <span className="text-xs font-semibold text-primary-700 bg-primary-50 border border-primary-200 rounded-full px-3 py-0.5">
-                      {sec.title}
-                    </span>
-                    {sec.description && (
-                      <span className="text-xs text-gray-400">{sec.description}</span>
-                    )}
-                  </div>
-                ) : null;
-              })()}
-              <div className="border-b pb-4 mb-6">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-gray-600">
-                    Question {currentQuestion.question_number}
-                  </span>
-                  <div className="flex items-center space-x-2">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-medium ${
-                        currentQuestion.question_type === 'mcq'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-purple-100 text-purple-800'
-                      }`}
-                    >
-                      {currentQuestion.question_type === 'mcq' ? 'MCQ' : 'Coding'}
-                    </span>
-                    <span className="px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-                      {currentQuestion.marks} {currentQuestion.marks === 1 ? 'mark' : 'marks'}
-                    </span>
-                  </div>
+      {/* ── Body ── */}
+      <div style={{ flex:1, display:'flex', overflow:'hidden', minHeight:0 }}>
+
+        {/* ── Left: Question Panel ── */}
+        <div style={{ flex:1, overflowY:'auto', padding:'20px 16px', minWidth:0 }} className="custom-scrollbar">
+
+          {/* Section breadcrumb */}
+          {currentSection && (
+            <div style={{ marginBottom:14, display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+              <span style={{
+                padding:'3px 12px', borderRadius:20,
+                background:'rgba(99,102,241,0.1)', border:'1px solid rgba(99,102,241,0.2)',
+                fontSize:11, fontWeight:700, color:'#818CF8', letterSpacing:'0.05em', textTransform:'uppercase',
+              }}>
+                {currentSection.title}
+              </span>
+              {currentSection.description && (
+                <span style={{ fontSize:12, color:'var(--text-3)' }}>{currentSection.description}</span>
+              )}
+            </div>
+          )}
+
+          {/* Question card */}
+          <div style={{
+            background:'var(--s2)', border:'1px solid var(--border-1)',
+            borderRadius:16, overflow:'hidden',
+            boxShadow:'var(--shadow-md)',
+            animation:'fadeUp 0.3s both',
+          }} key={currentQuestion.question_id}>
+
+            {/* Question header */}
+            <div style={{
+              padding:'14px 18px', borderBottom:'1px solid var(--border-1)',
+              background:'var(--s1)', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:8,
+            }}>
+              <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{
+                  width:30, height:30, borderRadius:8,
+                  background:'rgba(99,102,241,0.12)', border:'1px solid rgba(99,102,241,0.25)',
+                  display:'flex', alignItems:'center', justifyContent:'center',
+                  fontFamily:'Syne, sans-serif', fontSize:13, fontWeight:800, color:'#818CF8',
+                }}>
+                  {currentQuestion.question_number}
                 </div>
-                <h2 className="text-lg font-medium text-gray-900">
-                  {currentQuestion.question_text}
-                </h2>
+                <span style={{ fontSize:13, fontWeight:600, color:'var(--text-2)' }}>
+                  Q {currentQuestionIndex + 1} of {questions.length}
+                </span>
+              </div>
+              <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+                <span style={{
+                  padding:'3px 10px', borderRadius:20, fontSize:10, fontWeight:700,
+                  background: currentQuestion.question_type === 'mcq' ? 'rgba(99,102,241,0.12)' : 'rgba(139,92,246,0.12)',
+                  color: currentQuestion.question_type === 'mcq' ? '#818CF8' : '#A78BFA',
+                  border: `1px solid ${currentQuestion.question_type === 'mcq' ? 'rgba(99,102,241,0.25)' : 'rgba(139,92,246,0.25)'}`,
+                  letterSpacing:'0.04em', textTransform:'uppercase',
+                }}>
+                  {currentQuestion.question_type === 'mcq' ? 'MCQ' : 'Coding'}
+                </span>
+                <span style={{
+                  padding:'3px 10px', borderRadius:20, fontSize:10, fontWeight:700,
+                  background:'rgba(245,158,11,0.1)', border:'1px solid rgba(245,158,11,0.25)',
+                  color:'#FCD34D', letterSpacing:'0.04em',
+                }}>
+                  {currentQuestion.marks} {currentQuestion.marks === 1 ? 'mark' : 'marks'}
+                </span>
+                {currentQuestion.difficulty && (
+                  <span style={{
+                    padding:'3px 10px', borderRadius:20, fontSize:10, fontWeight:700, letterSpacing:'0.04em',
+                    background: currentQuestion.difficulty === 'easy' ? 'rgba(16,185,129,0.1)' : currentQuestion.difficulty === 'hard' ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.1)',
+                    color: currentQuestion.difficulty === 'easy' ? '#34D399' : currentQuestion.difficulty === 'hard' ? '#FCA5A5' : '#FCD34D',
+                    border: `1px solid ${currentQuestion.difficulty === 'easy' ? 'rgba(16,185,129,0.25)' : currentQuestion.difficulty === 'hard' ? 'rgba(239,68,68,0.25)' : 'rgba(245,158,11,0.25)'}`,
+                  }}>
+                    {currentQuestion.difficulty}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div style={{ padding:'20px 18px' }}>
+              {/* Question text */}
+              <div style={{
+                fontSize:15, color:'var(--text-1)', lineHeight:1.7,
+                marginBottom:22, fontWeight:500,
+              }}>
+                {currentQuestion.question_text}
               </div>
 
-              {/* MCQ Options */}
+              {/* ── MCQ Options ── */}
               {currentQuestion.question_type === 'mcq' && (
-                <div className="space-y-3">
-                  {['a', 'b', 'c', 'd'].map((option) => (
-                    <label
-                      key={option}
-                      className={`flex items-start p-4 border rounded-lg cursor-pointer transition-colors ${
-                        answers[currentQuestion.question_id]?.selectedOption === option
-                          ? 'border-primary-500 bg-primary-50'
-                          : 'border-gray-300 hover:border-primary-300 hover:bg-gray-50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name={`question-${currentQuestion.question_id}`}
-                        value={option}
-                        checked={answers[currentQuestion.question_id]?.selectedOption === option}
-                        onChange={() => handleMCQSelection(option)}
-                        className="mt-1 mr-3"
-                      />
-                      <div className="flex-1">
-                        <span className="font-medium text-gray-900 mr-2">{option}.</span>
-                        <span className="text-gray-700">
-                          {currentQuestion[`option_${option.toLowerCase()}`]}
-                        </span>
+                <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+                  {['a','b','c','d'].map(opt => {
+                    const text = currentQuestion[`option_${opt}`];
+                    if (!text) return null;
+                    const selected = currentAnswer.selectedOption === opt;
+                    return (
+                      <div
+                        key={opt}
+                        onClick={() => handleMCQSelection(opt)}
+                        style={{
+                          display:'flex', alignItems:'flex-start', gap:12,
+                          padding:'13px 16px', borderRadius:12, cursor:'pointer',
+                          background: selected ? 'rgba(99,102,241,0.1)' : 'var(--s3)',
+                          border: `1px solid ${selected ? '#6366F1' : 'var(--border-1)'}`,
+                          boxShadow: selected ? '0 0 0 1px rgba(99,102,241,0.3)' : 'none',
+                          transition:'all 0.18s',
+                        }}
+                      >
+                        <div style={{
+                          width:20, height:20, borderRadius:'50%', flexShrink:0, marginTop:2,
+                          background: selected ? '#6366F1' : 'var(--s5)',
+                          border: `2px solid ${selected ? '#6366F1' : 'var(--border-2)'}`,
+                          display:'flex', alignItems:'center', justifyContent:'center',
+                          transition:'all 0.18s',
+                          boxShadow: selected ? '0 0 10px rgba(99,102,241,0.4)' : 'none',
+                        }}>
+                          {selected && <div style={{ width:8, height:8, borderRadius:'50%', background:'white' }} />}
+                        </div>
+                        <div style={{ flex:1 }}>
+                          <span style={{ fontSize:12, fontWeight:700, color: selected ? '#818CF8' : 'var(--text-3)', textTransform:'uppercase', marginRight:8, letterSpacing:'0.05em' }}>
+                            {opt}.
+                          </span>
+                          <span style={{ fontSize:14, color: selected ? 'var(--text-1)' : 'var(--text-2)', lineHeight:1.55 }}>
+                            {text}
+                          </span>
+                        </div>
                       </div>
-                    </label>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Coding Question */}
+              {/* ── Coding Question ── */}
               {currentQuestion.question_type === 'coding' && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Select Language
-                    </label>
-                    <select
-                      value={answers[currentQuestion.question_id]?.selectedLanguage || ''}
-                      onChange={(e) => handleLanguageChange(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
-                    >
-                      <option value="">Choose a language</option>
-                      {currentQuestion.supported_languages?.map((lang) => (
-                        <option key={lang} value={lang}>
-                          {lang.charAt(0).toUpperCase() + lang.slice(1)}
-                        </option>
-                      ))}
-                    </select>
+                <div>
+                  <div style={{ marginBottom:14 }}>
+                    <p style={{ fontSize:11, fontWeight:700, color:'var(--text-3)', letterSpacing:'0.07em', textTransform:'uppercase', marginBottom:8 }}>
+                      Language
+                    </p>
+                    <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                      {currentQuestion.supported_languages?.map(lang => {
+                        const sel = currentAnswer.selectedLanguage === lang;
+                        return (
+                          <button key={lang} onClick={() => handleLanguageChange(lang)} style={{
+                            padding:'6px 14px', borderRadius:8, fontSize:13, fontWeight:600,
+                            cursor:'pointer', transition:'all 0.15s',
+                            background: sel ? 'rgba(99,102,241,0.15)' : 'var(--s3)',
+                            border: `1px solid ${sel ? 'rgba(99,102,241,0.4)' : 'var(--border-2)'}`,
+                            color: sel ? '#818CF8' : 'var(--text-2)',
+                            fontFamily:'JetBrains Mono, monospace',
+                          }}>
+                            {lang}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <CodeEditor
-                    value={answers[currentQuestion.question_id]?.codeAnswer || ''}
-                    language={answers[currentQuestion.question_id]?.selectedLanguage || 'javascript'}
-                    onChange={handleCodeChange}
-                    initialCode={(() => {
-                      const lang = answers[currentQuestion.question_id]?.selectedLanguage;
-                      if (!lang || !currentQuestion.initial_codes) return undefined;
-                      // Never expose _driver_ keys to candidate
-                      const code = currentQuestion.initial_codes[lang];
-                      return (typeof code === 'string' && !lang.startsWith('_driver_')) ? code : undefined;
-                    })()}
-                  />
+                  <div style={{ border:'1px solid var(--border-1)', borderRadius:12, overflow:'hidden', marginBottom:12 }}>
+                    <div style={{
+                      padding:'8px 14px', background:'var(--s1)',
+                      borderBottom:'1px solid var(--border-1)',
+                      display:'flex', alignItems:'center', gap:8,
+                    }}>
+                      {['#FF5F57','#FEBC2E','#28C840'].map(c => (
+                        <div key={c} style={{ width:10, height:10, borderRadius:'50%', background:c }} />
+                      ))}
+                      <span style={{ fontSize:11, color:'var(--text-3)', fontFamily:'JetBrains Mono, monospace', marginLeft:4 }}>
+                        {currentAnswer.selectedLanguage || 'select a language'}
+                      </span>
+                    </div>
+                    <CodeEditor
+                      value={currentAnswer.codeAnswer || ''}
+                      language={currentAnswer.selectedLanguage || 'javascript'}
+                      onChange={handleCodeChange}
+                      initialCode={(() => {
+                        const lang = currentAnswer.selectedLanguage;
+                        if (!lang || !currentQuestion.initial_codes) return undefined;
+                        const code = currentQuestion.initial_codes[lang];
+                        return (typeof code === 'string' && !lang.startsWith('_driver_')) ? code : undefined;
+                      })()}
+                    />
+                  </div>
 
-                  {/* Run Code Button */}
-                  <div className="flex items-center justify-between mt-3">
+                  <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:16 }}>
                     <button
                       onClick={handleRunCode}
-                      disabled={runningCode}
-                      className="flex items-center space-x-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium transition-colors"
+                      disabled={runningCode || !currentAnswer.selectedLanguage}
+                      style={{
+                        display:'inline-flex', alignItems:'center', gap:8,
+                        padding:'8px 18px', borderRadius:9, fontSize:13, fontWeight:700,
+                        background: runningCode ? 'var(--s4)' : 'rgba(16,185,129,0.15)',
+                        border:'1px solid rgba(16,185,129,0.3)',
+                        color: runningCode ? 'var(--text-3)' : '#34D399',
+                        cursor: (runningCode || !currentAnswer.selectedLanguage) ? 'not-allowed' : 'pointer',
+                        fontFamily:'DM Sans, sans-serif', transition:'all 0.2s',
+                        opacity: !currentAnswer.selectedLanguage ? 0.45 : 1,
+                      }}
                     >
-                      {runningCode ? (
-                        <>
-                          <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
-                          </svg>
-                          <span>Running...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>▶</span>
-                          <span>Run Code</span>
-                        </>
-                      )}
+                      {runningCode
+                        ? <><div style={{ width:12, height:12, borderRadius:'50%', border:'2px solid rgba(255,255,255,0.2)', borderTopColor:'#34D399', animation:'spin 0.7s linear infinite' }} /> Running…</>
+                        : <><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg> Run Code</>
+                      }
                     </button>
-                    <span className="text-xs text-gray-500">
-                      Runs against visible test cases only
-                    </span>
+                    <span style={{ fontSize:11, color:'var(--text-3)' }}>Visible test cases only</span>
                   </div>
 
-                  {/* Test Cases + Execution Results */}
-                  {currentQuestion.test_cases && currentQuestion.test_cases.length > 0 && (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-medium text-gray-700 mb-2">Test Cases</h3>
-                      <div className="space-y-2">
+                  {currentQuestion.test_cases?.length > 0 && (
+                    <div>
+                      <p style={{ fontSize:11, fontWeight:700, color:'var(--text-3)', letterSpacing:'0.07em', textTransform:'uppercase', marginBottom:10 }}>
+                        Test Cases
+                      </p>
+                      <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
                         {currentQuestion.test_cases.map((tc, idx) => {
-                          const execResult = executionResults[currentQuestion.question_id];
                           const tcResult = execResult?.results?.[idx];
                           return (
-                            <div
-                              key={idx}
-                              className={`p-3 rounded border text-sm transition-colors ${
-                                tcResult
-                                  ? tcResult.passed
-                                    ? 'bg-green-50 border-green-300'
-                                    : 'bg-red-50 border-red-300'
-                                  : 'bg-gray-50 border-gray-200'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between mb-2">
-                                <span className="font-medium text-gray-700">
-                                  Test Case {idx + 1}
-                                  {tc.is_hidden && (
-                                    <span className="ml-2 text-xs bg-gray-200 text-gray-600 px-1 rounded">hidden</span>
-                                  )}
+                            <div key={idx} style={{
+                              borderRadius:12, overflow:'hidden',
+                              border:`1px solid ${tcResult ? (tcResult.passed ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)') : 'var(--border-1)'}`,
+                              background: tcResult ? (tcResult.passed ? 'rgba(16,185,129,0.05)' : 'rgba(239,68,68,0.05)') : 'var(--s3)',
+                            }}>
+                              <div style={{
+                                padding:'8px 14px', display:'flex', alignItems:'center', justifyContent:'space-between',
+                                borderBottom:'1px solid var(--border-1)',
+                                background:'var(--s2)',
+                              }}>
+                                <span style={{ fontSize:12, fontWeight:600, color:'var(--text-2)', display:'flex', alignItems:'center', gap:6 }}>
+                                  Test {idx + 1}
+                                  {tc.is_hidden && <span style={{ fontSize:10, background:'var(--s5)', color:'var(--text-3)', padding:'1px 6px', borderRadius:4 }}>hidden</span>}
                                 </span>
                                 {tcResult && (
-                                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                    tcResult.passed
-                                      ? 'bg-green-100 text-green-800'
-                                      : 'bg-red-100 text-red-800'
-                                  }`}>
+                                  <span style={{
+                                    fontSize:11, fontWeight:700, padding:'2px 8px', borderRadius:20,
+                                    background: tcResult.passed ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                                    color: tcResult.passed ? '#34D399' : '#FCA5A5',
+                                  }}>
                                     {tcResult.passed ? '✓ Passed' : tcResult.timedOut ? '⏱ TLE' : '✗ Failed'}
                                   </span>
                                 )}
                               </div>
-
-                              <div className="grid grid-cols-2 gap-3">
+                              <div style={{ padding:'10px 14px', display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
                                 <div>
-                                  <span className="text-gray-500 text-xs">Input:</span>
-                                  <pre className="mt-1 text-gray-900 text-xs bg-white p-1 rounded border overflow-x-auto">{tc.input || '(none)'}</pre>
+                                  <div style={{ fontSize:10, color:'var(--text-3)', marginBottom:4, letterSpacing:'0.06em', textTransform:'uppercase' }}>Input</div>
+                                  <pre style={{ margin:0, fontSize:12, color:'var(--text-1)', background:'var(--s1)', padding:'6px 10px', borderRadius:6, overflow:'auto', fontFamily:'JetBrains Mono, monospace' }}>
+                                    {tc.input || '(none)'}
+                                  </pre>
                                 </div>
                                 {!tc.is_hidden && (
                                   <div>
-                                    <span className="text-gray-500 text-xs">Expected:</span>
-                                    <pre className="mt-1 text-gray-900 text-xs bg-white p-1 rounded border overflow-x-auto">{tc.expected_output}</pre>
+                                    <div style={{ fontSize:10, color:'var(--text-3)', marginBottom:4, letterSpacing:'0.06em', textTransform:'uppercase' }}>Expected</div>
+                                    <pre style={{ margin:0, fontSize:12, color:'var(--text-1)', background:'var(--s1)', padding:'6px 10px', borderRadius:6, overflow:'auto', fontFamily:'JetBrains Mono, monospace' }}>
+                                      {tc.expected_output}
+                                    </pre>
                                   </div>
                                 )}
                               </div>
-
-                              {/* Show actual output or error after running */}
                               {tcResult && !tcResult.passed && (
-                                <div className="mt-2 space-y-1">
-                                  {/* Actual output (if any) */}
+                                <div style={{ padding:'0 14px 12px' }}>
                                   {tcResult.actualOutput && (
-                                    <div>
-                                      <span className="text-gray-500 text-xs">Your Output:</span>
-                                      <pre className="mt-1 text-xs bg-white p-1 rounded border text-red-700 overflow-x-auto">
+                                    <div style={{ marginBottom:6 }}>
+                                      <div style={{ fontSize:10, color:'var(--text-3)', marginBottom:4, letterSpacing:'0.06em', textTransform:'uppercase' }}>Your Output</div>
+                                      <pre style={{ margin:0, fontSize:12, color:'#FCA5A5', background:'rgba(239,68,68,0.06)', padding:'6px 10px', borderRadius:6, overflow:'auto', fontFamily:'JetBrains Mono, monospace' }}>
                                         {tcResult.actualOutput}
                                       </pre>
                                     </div>
                                   )}
-                                  {/* Stderr / error (syntax errors, runtime errors) */}
                                   {tcResult.stderr && (
                                     <div>
-                                      <span className="text-red-600 text-xs font-semibold">Error:</span>
-                                      <pre className="mt-1 text-xs bg-red-900 text-red-100 p-2 rounded overflow-x-auto whitespace-pre-wrap">
+                                      <div style={{ fontSize:10, color:'#EF4444', marginBottom:4, fontWeight:700, letterSpacing:'0.06em', textTransform:'uppercase' }}>Error</div>
+                                      <pre style={{ margin:0, fontSize:11.5, color:'#FCA5A5', background:'rgba(239,68,68,0.08)', padding:'8px 12px', borderRadius:6, overflow:'auto', fontFamily:'JetBrains Mono, monospace', whiteSpace:'pre-wrap' }}>
                                         {tcResult.stderr}
                                       </pre>
                                     </div>
                                   )}
-                                  {/* TLE */}
                                   {tcResult.timedOut && (
-                                    <div className="text-xs text-orange-700 font-medium">
-                                      ⏱ Time Limit Exceeded (10 seconds)
-                                    </div>
-                                  )}
-                                  {/* No output at all */}
-                                  {!tcResult.actualOutput && !tcResult.stderr && !tcResult.timedOut && (
-                                    <div className="text-xs text-gray-500 italic">(no output)</div>
+                                    <div style={{ fontSize:12, color:'#F59E0B', fontWeight:600 }}>⏱ Time Limit Exceeded (10s)</div>
                                   )}
                                 </div>
                               )}
@@ -949,16 +1025,16 @@ const ExamInterface = () => {
                         })}
                       </div>
 
-                      {/* Summary bar after running */}
-                      {executionResults[currentQuestion.question_id]?.results && (
-                        <div className={`mt-3 p-3 rounded-lg text-sm font-medium text-center ${
-                          executionResults[currentQuestion.question_id].allPassed
-                            ? 'bg-green-100 text-green-800'
-                            : 'bg-yellow-100 text-yellow-800'
-                        }`}>
-                          {executionResults[currentQuestion.question_id].passedCount}/
-                          {executionResults[currentQuestion.question_id].totalCount} test cases passed
-                          {executionResults[currentQuestion.question_id].allPassed ? ' 🎉' : ''}
+                      {execResult?.results && (
+                        <div style={{
+                          marginTop:10, padding:'10px 16px', borderRadius:10, textAlign:'center',
+                          fontSize:13, fontWeight:700,
+                          background: execResult.allPassed ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.08)',
+                          border: `1px solid ${execResult.allPassed ? 'rgba(16,185,129,0.25)' : 'rgba(245,158,11,0.2)'}`,
+                          color: execResult.allPassed ? '#34D399' : '#FCD34D',
+                        }}>
+                          {execResult.passedCount}/{execResult.totalCount} test cases passed
+                          {execResult.allPassed ? ' 🎉' : ''}
                         </div>
                       )}
                     </div>
@@ -966,223 +1042,287 @@ const ExamInterface = () => {
                 </div>
               )}
 
-              <div className="flex justify-between mt-8 pt-6 border-t">
-                <Button
+              {/* ── Prev / Next ── */}
+              <div style={{
+                display:'flex', justifyContent:'space-between', marginTop:24,
+                paddingTop:18, borderTop:'1px solid var(--border-1)',
+              }}>
+                <button
                   onClick={previousQuestion}
                   disabled={currentQuestionIndex === 0}
-                  variant="outline"
+                  style={{
+                    display:'inline-flex', alignItems:'center', gap:7,
+                    padding:'9px 18px', borderRadius:10, fontSize:13, fontWeight:600,
+                    background:'var(--s3)', border:'1px solid var(--border-2)',
+                    color: currentQuestionIndex === 0 ? 'var(--text-3)' : 'var(--text-1)',
+                    cursor: currentQuestionIndex === 0 ? 'not-allowed' : 'pointer',
+                    opacity: currentQuestionIndex === 0 ? 0.4 : 1,
+                    transition:'all 0.2s', fontFamily:'DM Sans, sans-serif',
+                  }}
                 >
-                  ← Previous
-                </Button>
-                <Button
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                  Previous
+                </button>
+                <button
                   onClick={nextQuestion}
                   disabled={currentQuestionIndex === questions.length - 1}
+                  style={{
+                    display:'inline-flex', alignItems:'center', gap:7,
+                    padding:'9px 18px', borderRadius:10, fontSize:13, fontWeight:600,
+                    background: currentQuestionIndex === questions.length - 1 ? 'var(--s3)' : 'rgba(99,102,241,0.15)',
+                    border: `1px solid ${currentQuestionIndex === questions.length - 1 ? 'var(--border-2)' : 'rgba(99,102,241,0.3)'}`,
+                    color: currentQuestionIndex === questions.length - 1 ? 'var(--text-3)' : '#818CF8',
+                    cursor: currentQuestionIndex === questions.length - 1 ? 'not-allowed' : 'pointer',
+                    opacity: currentQuestionIndex === questions.length - 1 ? 0.4 : 1,
+                    transition:'all 0.2s', fontFamily:'DM Sans, sans-serif',
+                  }}
                 >
-                  Next →
-                </Button>
+                  Next
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                </button>
               </div>
             </div>
           </div>
+        </div>
 
-          {/* Question Navigation Panel */}
-          <div className="col-span-1 md:col-span-3 order-1 md:order-2">
-            <div className="card md:sticky md:top-24">
-              {/* Header row - stats inline on mobile */}
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-medium text-gray-900">Navigator</h3>
-                <div className="flex items-center gap-3 text-xs">
-                  <span className="text-green-600 font-medium">
-                    ✓ {getAnsweredCount()}/{questions.length}
-                  </span>
-                  <span className="text-red-600 font-medium">
-                    ✗ {questions.length - getAnsweredCount()}
-                  </span>
-                </div>
+        {/* ── Right: Navigator Panel ── */}
+        {(typeof window === 'undefined' || window.innerWidth > 900 || showMobileNav) && (
+        <div style={{
+          overflowY:'auto',
+          borderLeft:'1px solid var(--border-1)',
+          background:'var(--s1)', padding:'18px 14px',
+        }} className="exam-nav-panel custom-scrollbar">
+
+          {/* Progress bar */}
+          <div style={{
+            marginBottom:16, padding:'14px 16px', borderRadius:14,
+            background:'var(--s2)', border:'1px solid var(--border-1)',
+          }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
+              <span style={{ fontSize:11, fontWeight:700, color:'var(--text-3)', letterSpacing:'0.07em', textTransform:'uppercase' }}>Progress</span>
+              <span style={{ fontSize:13, fontWeight:800, fontFamily:'Syne, sans-serif', color:'#34D399' }}>
+                {answeredCount}/{questions.length}
+              </span>
+            </div>
+            <div style={{ height:5, background:'var(--s4)', borderRadius:3, overflow:'hidden' }}>
+              <div style={{
+                height:'100%', borderRadius:3,
+                background:'linear-gradient(90deg,#10B981,#6366F1)',
+                width:`${(answeredCount / questions.length) * 100}%`,
+                transition:'width 0.4s ease',
+              }} />
+            </div>
+          </div>
+
+          {/* Legend */}
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginBottom:14 }}>
+            {[
+              { color:'#6366F1', label:'Current' },
+              { color:'#10B981', label:'Answered' },
+              { color:'#F59E0B', label:'Visited' },
+              { color:'var(--s4)', label:'Not visited' },
+            ].map(l => (
+              <div key={l.label} style={{ display:'flex', alignItems:'center', gap:6, fontSize:11, color:'var(--text-3)' }}>
+                <div style={{ width:10, height:10, borderRadius:3, background:l.color, flexShrink:0 }} />
+                {l.label}
               </div>
+            ))}
+          </div>
 
-              {/* Question buttons — grouped by section if sections exist */}
-              {sections.length > 0 ? (
-                <div className="space-y-3">
-                  {sections.map(section => {
-                    const sectionQs = questions
-                      .map((q, idx) => ({ q, idx }))
-                      .filter(({ q }) => q.section_id === section.section_id);
-                    if (sectionQs.length === 0) return null;
+          {/* Question grid */}
+          {sections.length > 0 ? sections.map(sec => {
+            const secQs = questions.map((q,i) => ({q,i})).filter(({q}) => q.section_id === sec.section_id);
+            if (!secQs.length) return null;
+            return (
+              <div key={sec.section_id} style={{ marginBottom:16 }}>
+                <p style={{ fontSize:10, fontWeight:700, color:'var(--text-3)', letterSpacing:'0.08em', textTransform:'uppercase', marginBottom:8, paddingLeft:2 }}>
+                  {sec.title}
+                </p>
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:6 }}>
+                  {secQs.map(({q,i}) => {
+                    const answered = !!isQuestionAnswered(q.question_id);
+                    const current  = i === currentQuestionIndex;
+                    const visited  = isQuestionVisited(i);
+                    const bg = current ? '#6366F1' : answered ? 'rgba(16,185,129,0.2)' : visited ? 'rgba(245,158,11,0.15)' : 'var(--s3)';
+                    const bc = current ? '#6366F1' : answered ? 'rgba(16,185,129,0.4)' : visited ? 'rgba(245,158,11,0.3)' : 'var(--border-1)';
+                    const tc = current ? 'white' : answered ? '#34D399' : visited ? '#FCD34D' : 'var(--text-3)';
                     return (
-                      <div key={section.section_id}>
-                        <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 truncate">
-                          {section.title}
-                        </p>
-                        <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
-                          {sectionQs.map(({ q, idx }) => {
-                            const isAnswered = isQuestionAnswered(q.question_id);
-                            const isCurrent = idx === currentQuestionIndex;
-                            const isVisited = isQuestionVisited(idx);
-                            return (
-                              <button
-                                key={q.question_id}
-                                onClick={() => goToQuestion(idx)}
-                                className={`
-                                  w-full aspect-square rounded text-xs font-medium transition-colors
-                                  ${isCurrent
-                                    ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1'
-                                    : isAnswered
-                                    ? 'bg-green-100 text-green-800 hover:bg-green-200'
-                                    : isVisited
-                                    ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
-                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                                  }
-                                `}
-                              >
-                                {idx + 1}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {/* Unsectioned questions (shouldn't exist if sections are set up correctly) */}
-                  {(() => {
-                    const unsectioned = questions
-                      .map((q, idx) => ({ q, idx }))
-                      .filter(({ q }) => !q.section_id);
-                    if (unsectioned.length === 0) return null;
-                    return (
-                      <div>
-                        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Other</p>
-                        <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
-                          {unsectioned.map(({ q, idx }) => {
-                            const isAnswered = isQuestionAnswered(q.question_id);
-                            const isCurrent = idx === currentQuestionIndex;
-                            const isVisited = isQuestionVisited(idx);
-                            return (
-                              <button key={q.question_id} onClick={() => goToQuestion(idx)}
-                                className={`w-full aspect-square rounded text-xs font-medium transition-colors ${isCurrent ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1' : isAnswered ? 'bg-green-100 text-green-800 hover:bg-green-200' : isVisited ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
-                              >
-                                {idx + 1}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-              ) : (
-                /* Flat list — original behaviour when no sections defined */
-                <div className="grid grid-cols-6 md:grid-cols-4 gap-1.5 md:gap-2">
-                  {questions.map((q, idx) => {
-                    const isAnswered = isQuestionAnswered(q.question_id);
-                    const isCurrent = idx === currentQuestionIndex;
-                    const isVisited = isQuestionVisited(idx);
-                    return (
-                      <button
-                        key={q.question_id}
-                        onClick={() => goToQuestion(idx)}
-                        className={`
-                          w-full aspect-square rounded text-xs font-medium transition-colors
-                          ${isCurrent
-                            ? 'bg-primary-600 text-white ring-2 ring-primary-600 ring-offset-1'
-                            : isAnswered
-                            ? 'bg-green-100 text-green-800 hover:bg-green-200'
-                            : isVisited
-                            ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
-                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                          }
-                        `}
-                      >
-                        {idx + 1}
+                      <button key={q.question_id} onClick={() => goToQuestion(i)} style={{
+                        aspectRatio:'1', borderRadius:8, fontSize:12, fontWeight:700,
+                        background:bg, border:`1px solid ${bc}`, color:tc,
+                        cursor:'pointer', transition:'all 0.15s',
+                        boxShadow: current ? '0 0 10px rgba(99,102,241,0.4)' : 'none',
+                        fontFamily:'Syne, sans-serif',
+                      }}>
+                        {i + 1}
                       </button>
                     );
                   })}
                 </div>
-              )}
-
-              {/* Legend */}
-              <div className="mt-3 flex flex-wrap md:flex-col gap-x-3 gap-y-1 md:gap-y-2">
-                {[
-                  { color: 'bg-green-100 border-green-300', label: 'Answered' },
-                  { color: 'bg-yellow-100 border-yellow-300', label: 'Visited' },
-                  { color: 'bg-gray-100 border-gray-300', label: 'Not Visited' },
-                  { color: 'bg-primary-600 border-primary-700', label: 'Current' },
-                ].map(({ color, label }) => (
-                  <div key={label} className="flex items-center gap-1.5">
-                    <div className={`w-3 h-3 md:w-4 md:h-4 ${color} border rounded flex-shrink-0`}></div>
-                    <span className="text-gray-600 text-xs">{label}</span>
-                  </div>
-                ))}
               </div>
+            );
+          }) : (
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:6, marginBottom:16 }}>
+              {questions.map((q,i) => {
+                const answered = !!isQuestionAnswered(q.question_id);
+                const current  = i === currentQuestionIndex;
+                const visited  = isQuestionVisited(i);
+                const bg = current ? '#6366F1' : answered ? 'rgba(16,185,129,0.2)' : visited ? 'rgba(245,158,11,0.15)' : 'var(--s3)';
+                const bc = current ? '#6366F1' : answered ? 'rgba(16,185,129,0.4)' : visited ? 'rgba(245,158,11,0.3)' : 'var(--border-1)';
+                const tc = current ? 'white' : answered ? '#34D399' : visited ? '#FCD34D' : 'var(--text-3)';
+                return (
+                  <button key={q.question_id} onClick={() => goToQuestion(i)} style={{
+                    aspectRatio:'1', borderRadius:8, fontSize:12, fontWeight:700,
+                    background:bg, border:`1px solid ${bc}`, color:tc,
+                    cursor:'pointer', transition:'all 0.15s',
+                    boxShadow: current ? '0 0 10px rgba(99,102,241,0.4)' : 'none',
+                    fontFamily:'Syne, sans-serif',
+                  }}>
+                    {i + 1}
+                  </button>
+                );
+              })}
             </div>
-          </div>
-        </div>
+          )}
+
+          {/* Proctoring mini stats */}
+          {proctoringEnabled && (
+            <div style={{
+              marginTop:8, padding:'12px 14px', borderRadius:12,
+              background:'var(--s2)', border:'1px solid var(--border-1)',
+            }}>
+              <p style={{ fontSize:10, fontWeight:700, color:'var(--text-3)', letterSpacing:'0.08em', textTransform:'uppercase', marginBottom:10 }}>
+                Proctoring
+              </p>
+              {[
+                { label:'Tab switches',  val:proctoringStats.tabSwitches,  max: test?.max_tab_switches || 3, color:'#F59E0B' },
+                { label:'Window blurs',  val:proctoringStats.windowBlurs,  max: null, color:'#8B5CF6' },
+                { label:'Copy/Paste',    val:proctoringStats.copyPaste,    max: null, color:'#EF4444' },
+              ].map(s => (
+                <div key={s.label} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:6 }}>
+                  <span style={{ fontSize:11, color:'var(--text-3)' }}>{s.label}</span>
+                  <span style={{
+                    fontSize:12, fontWeight:700, fontFamily:'Syne, sans-serif',
+                    color: s.val > 0 ? s.color : 'var(--text-3)',
+                  }}>
+                    {s.val}{s.max ? `/${s.max}` : ''}
+                  </span>
+                </div>
+              ))}
+              {webcamActive && (
+                <div style={{ display:'flex', alignItems:'center', gap:6, marginTop:8, paddingTop:8, borderTop:'1px solid var(--border-1)', fontSize:11, color:'#34D399' }}>
+                  <div style={{ width:6, height:6, borderRadius:'50%', background:'#10B981', animation:'glowPulse 1.5s ease-in-out infinite' }} />
+                  Webcam active
+                </div>
+              )}
+            </div>
+          )}
+        </div>)}
       </div>
 
-      {/* Auto-Submit Overlay — shown when timer runs out */}
-      {autoSubmitting && (
-        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl p-8 max-w-sm w-full mx-4 text-center shadow-2xl">
-            <div className="text-5xl mb-4">⏰</div>
-            <h3 className="text-xl font-bold text-gray-900 mb-2">Time's Up!</h3>
-            <p className="text-gray-600 mb-6">Your test is being submitted automatically. Please wait...</p>
-            <div className="flex justify-center">
-              <div className="animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full" />
-            </div>
-          </div>
-        </div>
+      {/* Mobile nav backdrop */}
+      {showMobileNav && (
+        <div onClick={() => setShowMobileNav(false)} style={{
+          position:'fixed', inset:0, zIndex:149,
+          background:'rgba(0,0,0,0.55)', backdropFilter:'blur(4px)',
+        }} className="exam-mobile-backdrop" />
       )}
 
-      {/* Submit Modal */}
+      {/* ── Submit Confirm Modal ── */}
       {showSubmitModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
-            <h3 className="text-xl font-bold text-gray-900 mb-4">Submit Test?</h3>
-            <p className="text-gray-600 mb-6">
-              Are you sure you want to submit? You cannot change your answers after submission.
+        <>
+          <div onClick={() => setShowSubmitModal(false)} style={{
+            position:'fixed', inset:0, zIndex:200,
+            background:'rgba(0,0,0,0.7)', backdropFilter:'blur(8px)',
+            WebkitBackdropFilter:'blur(8px)',
+          }} />
+          <div style={{
+            position:'fixed', top:'50%', left:'50%', transform:'translate(-50%,-50%)',
+            zIndex:201, width:'calc(100% - 32px)', maxWidth:420,
+            background:'var(--s2)', border:'1px solid var(--border-2)',
+            borderRadius:20, padding:'24px',
+            boxShadow:'var(--shadow-xl)',
+            animation:'fadeUp 0.25s both',
+          }}>
+            <div style={{
+              width:48, height:48, borderRadius:13, background:'rgba(16,185,129,0.1)',
+              border:'1px solid rgba(16,185,129,0.25)',
+              display:'flex', alignItems:'center', justifyContent:'center', marginBottom:16,
+            }}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+              </svg>
+            </div>
+            <h3 style={{ fontFamily:'Syne, sans-serif', fontSize:18, fontWeight:800, color:'var(--text-1)', marginBottom:10 }}>
+              Submit Test?
+            </h3>
+            <p style={{ fontSize:14, color:'var(--text-2)', lineHeight:1.6, marginBottom:8 }}>
+              You have answered <strong style={{ color:'#34D399' }}>{answeredCount}</strong> of <strong style={{ color:'var(--text-1)' }}>{questions.length}</strong> questions.
             </p>
-            <div className="flex space-x-3">
-              <Button
-                onClick={handleSubmitTest}
-                loading={submitting}
-                fullWidth
-              >
-                Yes, Submit
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setShowSubmitModal(false)}
-                disabled={submitting}
-                fullWidth
-              >
+            {answeredCount < questions.length && (
+              <div style={{
+                padding:'10px 14px', borderRadius:10, marginBottom:14,
+                background:'rgba(245,158,11,0.08)', border:'1px solid rgba(245,158,11,0.2)',
+                fontSize:13, color:'#FCD34D', display:'flex', alignItems:'center', gap:8,
+              }}>
+                <span>⚠️</span>
+                {questions.length - answeredCount} question{questions.length - answeredCount > 1 ? 's' : ''} unanswered. You cannot change answers after submission.
+              </div>
+            )}
+            <p style={{ fontSize:13, color:'var(--text-3)', marginBottom:20 }}>This action is irreversible.</p>
+            <div style={{ display:'flex', gap:10 }}>
+              <button onClick={() => setShowSubmitModal(false)} disabled={submitting} style={{
+                flex:1, padding:'11px', borderRadius:11,
+                background:'var(--s3)', border:'1px solid var(--border-2)',
+                color:'var(--text-1)', fontWeight:600, fontSize:14, cursor:'pointer',
+                fontFamily:'DM Sans, sans-serif',
+              }}>
                 Cancel
-              </Button>
+              </button>
+              <button onClick={handleSubmitTest} disabled={submitting} style={{
+                flex:1, padding:'11px', borderRadius:11,
+                background:'linear-gradient(135deg,#10B981,#059669)',
+                border:'none', color:'white', fontWeight:700, fontSize:14,
+                cursor: submitting ? 'not-allowed' : 'pointer',
+                fontFamily:'DM Sans, sans-serif',
+                display:'flex', alignItems:'center', justifyContent:'center', gap:8,
+                boxShadow:'0 4px 16px rgba(16,185,129,0.3)',
+              }}>
+                {submitting
+                  ? <><div style={{ width:14, height:14, borderRadius:'50%', border:'2px solid rgba(255,255,255,0.25)', borderTopColor:'white', animation:'spin 0.7s linear infinite' }} /> Submitting…</>
+                  : 'Yes, Submit'
+                }
+              </button>
             </div>
           </div>
+        </>
+      )}
+
+      {/* ── Auto-Submit Overlay ── */}
+      {autoSubmitting && (
+        <div style={{
+          position:'fixed', inset:0, zIndex:300,
+          background:'rgba(0,0,0,0.88)', backdropFilter:'blur(12px)',
+          display:'flex', alignItems:'center', justifyContent:'center',
+          flexDirection:'column', textAlign:'center', padding:24,
+        }}>
+          <div style={{ fontSize:52, marginBottom:18 }}>⏰</div>
+          <h2 style={{ fontFamily:'Syne, sans-serif', fontSize:26, fontWeight:800, color:'var(--text-1)', marginBottom:12 }}>
+            Time's Up!
+          </h2>
+          <p style={{ fontSize:15, color:'var(--text-2)', marginBottom:28, maxWidth:360 }}>
+            Your time limit has been reached. Your answers are being submitted automatically.
+          </p>
+          <div style={{ width:40, height:40, borderRadius:'50%', border:'3px solid var(--border-2)', borderTopColor:'#6366F1', animation:'spin 0.9s linear infinite' }} />
         </div>
       )}
 
+      <ProctoringWarning warning={proctoringWarning} onClose={() => setProctoringWarning(null)} />
 
-
-      <ProctoringWarning
-        warning={proctoringWarning}
-        onClose={() => setProctoringWarning(null)}
-      />
- 
-      {/* Proctoring Stats Widget */}
-      {proctoringEnabled && test && (
-        <ProctoringStats
-          stats={proctoringStats}
-          test={test}
-          webcamActive={webcamActive}
-        />
-      )}
- 
-      {/* Webcam Preview */}
       {test?.enable_webcam && proctoringEnabled && (
         <WebcamPreview enabled={proctoringEnabled} stopRef={webcamPreviewStopRef} />
       )}
- 
-      {/* Webcam Capture (existing) */}
+
       {test?.enable_webcam && (
         <WebcamCapture
           testId={testId}
