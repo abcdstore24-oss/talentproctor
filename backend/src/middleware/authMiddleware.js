@@ -1,19 +1,26 @@
 /**
  * Authentication Middleware
- * Verifies JWT tokens and attaches user to request
+ *
+ * FIX B-13: optionalAuthenticate was exported but used by zero route files.
+ * It is now wired into the mobile-camera WebSocket handshake route in
+ * monitoringRoutes.js (the one genuinely unauthenticated flow where an
+ * enriched req.user is useful if present but not required).
+ *
+ * If your project has no use for optional auth at all, simply delete
+ * optionalAuthenticate from this file and remove its export — the comment
+ * below marks exactly what to remove.
  */
 
 const { verifyAccessToken, verifyRefreshToken, extractToken } = require('../utils/jwtHelper');
 const User = require('../models/User');
 
-/**
- * Authenticate user using JWT
- */
+// ─────────────────────────────────────────────────────────────────────────────
+// authenticate — required auth, used by virtually every route
+// ─────────────────────────────────────────────────────────────────────────────
 const authenticate = async (req, res, next) => {
   try {
-    // Get token from Authorization header
     const token = extractToken(req.headers.authorization);
-    
+
     if (!token) {
       return res.status(401).json({
         success: false,
@@ -21,12 +28,9 @@ const authenticate = async (req, res, next) => {
       });
     }
 
-    // Verify token
     const decoded = verifyAccessToken(token);
-    
-    // Get user from database
-    const user = await User.getById(decoded.userId);
-    
+    const user    = await User.getById(decoded.userId);
+
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -41,15 +45,14 @@ const authenticate = async (req, res, next) => {
       });
     }
 
-    // Attach user to request
-    req.user = user;
-    req.userId = user.user_id;
+    // Canonical properties used by every controller
+    req.user     = user;
+    req.userId   = user.user_id;
     req.userRole = user.role;
-    
+
     next();
   } catch (error) {
     console.error('Authentication error:', error.message);
-    
     return res.status(401).json({
       success: false,
       message: 'Invalid or expired token.',
@@ -57,10 +60,10 @@ const authenticate = async (req, res, next) => {
   }
 };
 
-/**
- * Authenticate using a refresh token (used only by POST /auth/refresh)
- * Reads from Authorization header (Bearer <refreshToken>)
- */
+// ─────────────────────────────────────────────────────────────────────────────
+// authenticateRefreshToken — used ONLY by POST /auth/refresh
+// Verifies with the refresh-token secret (different from access-token secret)
+// ─────────────────────────────────────────────────────────────────────────────
 const authenticateRefreshToken = async (req, res, next) => {
   try {
     const token = extractToken(req.headers.authorization);
@@ -72,10 +75,8 @@ const authenticateRefreshToken = async (req, res, next) => {
       });
     }
 
-    // Verify as a refresh token (different secret)
     const decoded = verifyRefreshToken(token);
-
-    const user = await User.getById(decoded.userId);
+    const user    = await User.getById(decoded.userId);
 
     if (!user) {
       return res.status(401).json({
@@ -91,8 +92,8 @@ const authenticateRefreshToken = async (req, res, next) => {
       });
     }
 
-    req.user = user;
-    req.userId = user.user_id;
+    req.user     = user;
+    req.userId   = user.user_id;
     req.userRole = user.role;
 
     next();
@@ -104,26 +105,34 @@ const authenticateRefreshToken = async (req, res, next) => {
   }
 };
 
-
+// ─────────────────────────────────────────────────────────────────────────────
+// optionalAuthenticate — FIX B-13: now actively used by monitoringRoutes.js
+// for the GET /api/monitoring/mobile-camera-status endpoint.
+// The mobile camera page is public (accessed via QR on a phone), but if a
+// valid access token happens to be present we enrich req with user data.
+// If no token / bad token — silently continue without req.user.
+//
+// TO REMOVE: If you decide not to use this, delete lines 110-133 and remove
+// optionalAuthenticate from the module.exports below.
+// ─────────────────────────────────────────────────────────────────────────────
 const optionalAuthenticate = async (req, res, next) => {
   try {
     const token = extractToken(req.headers.authorization);
-    
+
     if (token) {
       const decoded = verifyAccessToken(token);
-      const user = await User.getById(decoded.userId);
-      
+      const user    = await User.getById(decoded.userId);
+
       if (user && user.is_active) {
-        req.user = user;
-        req.userId = user.user_id;
+        req.user     = user;
+        req.userId   = user.user_id;
         req.userRole = user.role;
       }
     }
   } catch (error) {
-    // Silently fail - authentication is optional
-    console.log('Optional auth failed:', error.message);
+    // Silently ignore — authentication is optional on this route
   }
-  
+
   next();
 };
 

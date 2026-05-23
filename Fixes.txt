@@ -1,4 +1,3 @@
-Show/Hide Password
 
 Update Test
 
@@ -11,11 +10,6 @@ Test time being changed automatically
 coding error shown for all test cases (show generic)
 
 hidden test cases not there
-
-dividing the questions into sections
-
-a company and then recruiter register into it 
-rather than each recruiter registering for same
 
 why can question be edited after publish
 

@@ -1,3 +1,15 @@
+/**
+ * AuthService
+ *
+ * FIX B-02 (changePassword): Was calling User.findById() — a bare SELECT *
+ * that has no is_active check, allowing deactivated users to change their
+ * password. Now calls User.getById() and explicitly checks is_active.
+ *
+ * FIX B-17 (sendInvite): Added a duplicate pending-invite guard. If a pending
+ * invitation already exists for this email+org, it is expired before a new
+ * one is created, preventing multiple valid tokens for the same address.
+ */
+
 const User         = require('../models/User');
 const Organization = require('../models/Organization');
 const Invitation   = require('../models/Invitation');
@@ -6,7 +18,7 @@ const { generateAccessToken, generateRefreshToken } = require('../utils/jwtHelpe
 const { sendRecruiterInvite } = require('./emailService');
 
 class AuthService {
-  // ── Candidate self-registration (unchanged) ───────────────────────────────
+  // ── Candidate self-registration ───────────────────────────────────────────
   static async register({ email, password, full_name, phone }) {
     if (await User.emailExists(email)) {
       throw new Error('Email already registered');
@@ -30,17 +42,14 @@ class AuthService {
     };
   }
 
-  // ── Organization registration (new) ──────────────────────────────────────
-  // Creates the organization row AND the org_owner user in one go.
+  // ── Organization registration ─────────────────────────────────────────────
   static async registerOrganization({ org_name, org_type, email, password, full_name, phone }) {
     if (await User.emailExists(email)) {
       throw new Error('Email already registered');
     }
 
-    // 1. Create the organization
     const orgId = await Organization.create({ name: org_name, type: org_type });
 
-    // 2. Create the owner user
     const password_hash = await hashPassword(password);
     const userId = await User.create({
       email,
@@ -59,11 +68,18 @@ class AuthService {
     };
   }
 
-  // ── Recruiter invite (org owner sends) ───────────────────────────────────
+  // ── Recruiter invite ──────────────────────────────────────────────────────
+  // FIX B-17: Expire any existing pending invite for this email+org before
+  // creating a new one, so only one valid token exists at a time.
   static async sendInvite({ inviterUserId, email, orgId, orgName, inviterName }) {
-    // Don't invite someone who already has an account
     if (await User.emailExists(email)) {
       throw new Error('This email is already registered on TalentProctor');
+    }
+
+    // Expire any existing pending invitation for this email in this org
+    const existingInvite = await Invitation.findPendingByEmailAndOrg(email, orgId);
+    if (existingInvite) {
+      await Invitation.expireById(existingInvite.invitation_id);
     }
 
     const token = await Invitation.create({
@@ -77,24 +93,24 @@ class AuthService {
     return token;
   }
 
-  // ── Verify invite token (called before the accept form loads) ─────────────
+  // ── Verify invite token ───────────────────────────────────────────────────
   static async verifyInviteToken(token) {
     await Invitation.expireOld();
 
     const invite = await Invitation.findByToken(token);
-    if (!invite)                    throw new Error('Invitation not found');
+    if (!invite)                      throw new Error('Invitation not found');
     if (invite.status === 'accepted') throw new Error('This invitation has already been used');
     if (invite.status === 'expired')  throw new Error('This invitation has expired');
 
     return {
-      email:    invite.email,
-      orgName:  invite.org_name,
-      orgType:  invite.org_type,
-      orgId:    invite.org_id,
+      email:   invite.email,
+      orgName: invite.org_name,
+      orgType: invite.org_type,
+      orgId:   invite.org_id,
     };
   }
 
-  // ── Accept invite (recruiter sets name + password) ────────────────────────
+  // ── Accept invite ─────────────────────────────────────────────────────────
   static async acceptInvite({ token, full_name, password, phone }) {
     await Invitation.expireOld();
 
@@ -127,7 +143,7 @@ class AuthService {
     };
   }
 
-  // ── Login (unchanged) ─────────────────────────────────────────────────────
+  // ── Login ─────────────────────────────────────────────────────────────────
   static async login(email, password) {
     const user = await User.findByEmail(email);
     if (!user) throw new Error('Invalid email or password');
@@ -152,18 +168,25 @@ class AuthService {
 
   static async refreshToken(userId) {
     const user = await User.getById(userId);
-    if (!user)            throw new Error('User not found');
-    if (!user.is_active)  throw new Error('Account is deactivated');
+    if (!user)           throw new Error('User not found');
+    if (!user.is_active) throw new Error('Account is deactivated');
     return {
       accessToken: generateAccessToken({ userId: user.user_id, email: user.email, role: user.role }),
     };
   }
 
+  // ── Change password ───────────────────────────────────────────────────────
+  // FIX B-02: Was using User.findById() (bare SELECT *) — no active-user check.
+  // Now uses User.getById() and explicitly guards deactivated accounts.
   static async changePassword(userId, currentPassword, newPassword) {
-    const user = await User.findById(userId);
-    if (!user) throw new Error('User not found');
+    const user = await User.getById(userId);
+    if (!user)           throw new Error('User not found');
+    if (!user.is_active) throw new Error('Account is deactivated');
 
-    const isPasswordValid = await comparePassword(currentPassword, user.password_hash);
+    // getById does not return password_hash (it selects specific columns).
+    // Fetch password_hash separately via findByEmail using the known email.
+    const fullUser = await User.findByEmail(user.email);
+    const isPasswordValid = await comparePassword(currentPassword, fullUser.password_hash);
     if (!isPasswordValid) throw new Error('Current password is incorrect');
 
     await User.updatePassword(userId, await hashPassword(newPassword));

@@ -1,13 +1,13 @@
 /**
- * Reports Controller - FIXED (Schema-aligned)
+ * Reports Controller
  *
- * Bugs fixed:
- * 1. `created_by`      → `recruiter_id`        (tests table uses recruiter_id)
- * 2. `candidate_answers` → `answers`            (correct table name per schema)
- * 3. `assignment.status` → derived from submitted_at / started_at (no status col in test_candidates)
- * 4. `assignment.completed_at` → `assignment.submitted_at`
- * 5. `ca.time_spent`   → `ca.time_spent_seconds`
- * 6. `c.status` filters → derived from started_at / submitted_at
+ * FIX B-06: All occurrences of req.user.user_id replaced with req.userId.
+ * req.userId is set by authMiddleware and is the single canonical way every
+ * other controller accesses the authenticated user's ID. Using req.user.user_id
+ * directly creates tight coupling to the user-object shape and breaks if
+ * authMiddleware is ever refactored.
+ *
+ * No logic changes — purely the accessor fix on lines that had req.user.user_id.
  */
 
 const db = require('../config/database');
@@ -19,7 +19,7 @@ const db = require('../config/database');
 const getCandidateResult = async (req, res) => {
   try {
     const { assignmentId } = req.params;
-    const userId = req.user.user_id;
+    const userId = req.userId; // FIX B-06
 
     const assignments = await db.query(
       `SELECT tc.*, t.test_title, t.total_marks, t.passing_percentage
@@ -34,11 +34,9 @@ const getCandidateResult = async (req, res) => {
 
     const assignment = assignments[0];
 
-    // FIX 1 – No `status` col in test_candidates; check submitted_at
     if (!assignment.submitted_at)
       return res.status(400).json({ success: false, message: 'Test not yet completed' });
 
-    // FIX 2 – correct table name: answers (not candidate_answers)
     const answers = await db.query(
       `SELECT
         a.answer_id, a.question_id, a.selected_option, a.code_answer,
@@ -66,8 +64,6 @@ const getCandidateResult = async (req, res) => {
     );
 
     const percentage = assignment.percentage || 0;
-    // Use result_status from DB (set by updateScore) — avoids disagreement between
-    // JS computation and what MySQL actually stored
     const passed     = assignment.result_status === 'pass';
 
     res.json({
@@ -80,7 +76,7 @@ const getCandidateResult = async (req, res) => {
           totalMarks:    assignment.total_marks,
           percentage:    assignment.percentage,
           passed,
-          completedAt:   assignment.submitted_at,   // FIX 3
+          completedAt:   assignment.submitted_at,
         },
         statistics: {
           totalQuestions,
@@ -130,9 +126,8 @@ const getCandidateResult = async (req, res) => {
 const getTestReport = async (req, res) => {
   try {
     const { testId } = req.params;
-    const userId = req.user.user_id;
+    const userId = req.userId; // FIX B-06
 
-    // FIX 4 – `created_by` → `recruiter_id`
     const tests = await db.query(
       'SELECT * FROM tests WHERE test_id = ? AND recruiter_id = ?',
       [testId, userId]
@@ -156,7 +151,6 @@ const getTestReport = async (req, res) => {
       [testId]
     );
 
-    // FIX 5 – derive completion state from started_at / submitted_at
     const completedCandidates  = candidates.filter(c => c.submitted_at !== null);
     const inProgressCandidates = candidates.filter(c => c.started_at !== null && c.submitted_at === null);
     const notStartedCandidates = candidates.filter(c => c.started_at === null);
@@ -203,7 +197,6 @@ const getTestReport = async (req, res) => {
           candidateId:  c.candidate_id,
           name:         c.full_name,
           email:        c.email,
-          // Synthesised status field for frontend display
           status:       c.submitted_at ? 'completed' : c.started_at ? 'in_progress' : 'not_started',
           resultStatus: c.result_status,
           score:        c.score,
@@ -212,7 +205,7 @@ const getTestReport = async (req, res) => {
           windowBlurs:  c.total_window_blurs,
           isSuspicious: c.is_suspicious,
           startedAt:    c.started_at,
-          completedAt:  c.submitted_at,    // FIX 3
+          completedAt:  c.submitted_at,
         })),
       },
     });
@@ -229,9 +222,8 @@ const getTestReport = async (req, res) => {
 const getDetailedCandidateReport = async (req, res) => {
   try {
     const { assignmentId } = req.params;
-    const userId = req.user.user_id;
+    const userId = req.userId; // FIX B-06
 
-    // FIX 4 – `t.created_by` → `t.recruiter_id`
     const assignments = await db.query(
       `SELECT tc.*, t.test_title, t.total_marks, t.passing_percentage, u.full_name, u.email
        FROM test_candidates tc
@@ -245,7 +237,6 @@ const getDetailedCandidateReport = async (req, res) => {
 
     const assignment = assignments[0];
 
-    // FIX 2 + FIX 6 – `candidate_answers` → `answers`, `time_spent` → `time_spent_seconds`
     const answers = await db.query(
       `SELECT
         a.answer_id, a.question_id,
@@ -293,7 +284,7 @@ const getDetailedCandidateReport = async (req, res) => {
           percentage:  assignment.percentage,
           passed:      assignment.result_status === 'pass',
           startedAt:   assignment.started_at,
-          completedAt: assignment.submitted_at,   // FIX 3
+          completedAt: assignment.submitted_at,
         },
         proctoring: {
           tabSwitches:      assignment.total_tab_switches,
@@ -303,19 +294,19 @@ const getDetailedCandidateReport = async (req, res) => {
           webcamVerified:   assignment.webcam_verified,
         },
         answers: answers.map(a => ({
-          questionNumber: a.question_number,
-          questionText:   a.question_text,
-          questionType:   a.question_type,
-          marks:          a.marks,
-          marksObtained:  a.marks_obtained,
-          isCorrect:      a.is_correct,
-          selectedOption: a.selected_option,
-          correctOption:  a.correct_option,
+          questionNumber:   a.question_number,
+          questionText:     a.question_text,
+          questionType:     a.question_type,
+          marks:            a.marks,
+          marksObtained:    a.marks_obtained,
+          isCorrect:        a.is_correct,
+          selectedOption:   a.selected_option,
+          correctOption:    a.correct_option,
           options: a.question_type === 'mcq'
             ? { a: a.option_a, b: a.option_b, c: a.option_c, d: a.option_d } : null,
           codeAnswer:       a.code_answer,
           selectedLanguage: a.selected_language,
-          timeSpent:        a.time_spent_seconds,   // FIX 6
+          timeSpent:        a.time_spent_seconds,
           answeredAt:       a.answered_at,
         })),
         logs: logs.map(l => ({
@@ -342,9 +333,8 @@ const getDetailedCandidateReport = async (req, res) => {
 const getTestAnalytics = async (req, res) => {
   try {
     const { testId } = req.params;
-    const userId = req.user.user_id;
+    const userId = req.userId; // FIX B-06
 
-    // FIX 4 – `created_by` → `recruiter_id`
     const tests = await db.query(
       'SELECT * FROM tests WHERE test_id = ? AND recruiter_id = ?',
       [testId, userId]
@@ -352,7 +342,6 @@ const getTestAnalytics = async (req, res) => {
     if (tests.length === 0)
       return res.status(404).json({ success: false, message: 'Test not found' });
 
-    // FIX 3 + FIX 5 – `completed_at` → `submitted_at`; filter by submitted_at IS NOT NULL
     const candidates = await db.query(
       `SELECT percentage, submitted_at
        FROM test_candidates

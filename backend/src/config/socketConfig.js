@@ -3,9 +3,9 @@
  */
 
 const socketIO = require('socket.io');
-const MonitoringLog = require('./models/MonitoringLog');
-const TestCandidate = require('./models/TestCandidate');
-const { validateToken } = require('./services/mobileCameraTokens');
+const MonitoringLog = require('../models/MonitoringLog');
+const TestCandidate = require('../models/TestCandidate');
+const { validateToken, deleteToken } = require('../services/mobileCameraTokens');
 
 function initializeSocket(server) {
   const io = socketIO(server, {
@@ -64,6 +64,8 @@ function initializeSocket(server) {
         socket.disconnect();
         return;
       }
+
+      deleteToken(token);
 
       socket.mobileSession = session;
       socket.join(`mobile_${session.assignmentId}`);

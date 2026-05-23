@@ -686,15 +686,16 @@ export default function Login() {
                   flexWrap: 'wrap', gap: 8,
                 }}>
                   <Checkbox checked={remember} onChange={() => setRemember(p => !p)} label="Remember me" />
-                  <Link to="/forgot-password" style={{
+                  <button type="button" onClick={() => notify && notify('Password reset is not yet available. Please contact your administrator.', 'info')} style={{
                     fontSize: 13, color: 'var(--brand)', fontWeight: 600,
-                    textDecoration: 'none', transition: 'color 0.15s',
+                    textDecoration: 'none', background: 'none', border: 'none',
+                    cursor: 'pointer', padding: 0, fontFamily: 'inherit', transition: 'color 0.15s',
                   }}
                   onMouseEnter={e => e.currentTarget.style.color = 'var(--brand-light)'}
                   onMouseLeave={e => e.currentTarget.style.color = 'var(--brand)'}
                   >
                     Forgot password?
-                  </Link>
+                  </button>
                 </div>
 
                 {/* Submit button */}

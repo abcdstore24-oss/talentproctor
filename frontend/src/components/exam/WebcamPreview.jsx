@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-const WebcamPreview = ({ enabled = true }) => {
+const WebcamPreview = ({ enabled = true, stopRef }) => {
   const videoRef  = useRef(null);
   const streamRef = useRef(null);
   const [isActive, setIsActive] = useState(false);
@@ -51,6 +51,10 @@ const WebcamPreview = ({ enabled = true }) => {
     initializeWebcam();
     return () => stopStream();
   }, [enabled]);
+
+  useEffect(() => {
+    if (stopRef) stopRef.current = stopStream;
+  });
 
   if (!enabled) return null;
 

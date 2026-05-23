@@ -1,10 +1,17 @@
 /**
  * User Controller
  * Handles user management HTTP requests (Admin only)
+ *
+ * FIX B-05: getUsersByRole previously rejected 'org_owner' as invalid.
+ * The DB schema ENUM is ('admin','org_owner','recruiter','candidate').
+ * Updated VALID_ROLES to match all four values.
  */
 
 const User = require('../models/User');
 const { hashPassword } = require('../utils/passwordHelper');
+
+// All roles that exist in the DB ENUM — single source of truth for validation
+const VALID_ROLES = ['admin', 'org_owner', 'recruiter', 'candidate'];
 
 class UserController {
   /**
@@ -34,15 +41,17 @@ class UserController {
   /**
    * Get users by role
    * GET /api/users/role/:role
+   *
+   * FIX B-05: VALID_ROLES now includes 'org_owner'.
    */
   static async getUsersByRole(req, res) {
     try {
       const { role } = req.params;
 
-      if (!['admin', 'recruiter', 'candidate'].includes(role)) {
+      if (!VALID_ROLES.includes(role)) {
         return res.status(400).json({
           success: false,
-          message: 'Invalid role',
+          message: `Invalid role. Must be one of: ${VALID_ROLES.join(', ')}`,
         });
       }
 
@@ -102,7 +111,13 @@ class UserController {
     try {
       const { email, password, full_name, role, phone, organization } = req.body;
 
-      // Check if email already exists
+      if (role && !VALID_ROLES.includes(role)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid role. Must be one of: ${VALID_ROLES.join(', ')}`,
+        });
+      }
+
       const existingUser = await User.findByEmail(email);
       if (existingUser) {
         return res.status(400).json({
@@ -111,10 +126,8 @@ class UserController {
         });
       }
 
-      // Hash password
       const password_hash = await hashPassword(password);
 
-      // Create user
       const userId = await User.create({
         email,
         password_hash,
@@ -124,7 +137,6 @@ class UserController {
         organization,
       });
 
-      // Get created user
       const user = await User.getById(userId);
 
       res.status(201).json({
@@ -150,7 +162,6 @@ class UserController {
       const { id } = req.params;
       const { full_name, phone, organization, is_active } = req.body;
 
-      // Check if user exists
       const existingUser = await User.getById(id);
       if (!existingUser) {
         return res.status(404).json({
@@ -159,14 +170,12 @@ class UserController {
         });
       }
 
-      // Prepare update data
       const updateData = {};
-      if (full_name !== undefined) updateData.full_name = full_name;
-      if (phone !== undefined) updateData.phone = phone;
+      if (full_name  !== undefined) updateData.full_name  = full_name;
+      if (phone      !== undefined) updateData.phone      = phone;
       if (organization !== undefined) updateData.organization = organization;
-      if (is_active !== undefined) updateData.is_active = is_active;
+      if (is_active  !== undefined) updateData.is_active  = is_active;
 
-      // Update user
       const updated = await User.update(id, updateData);
 
       if (!updated) {
@@ -176,7 +185,6 @@ class UserController {
         });
       }
 
-      // Get updated user
       const user = await User.getById(id);
 
       res.status(200).json({
@@ -201,7 +209,6 @@ class UserController {
     try {
       const { id } = req.params;
 
-      // Check if user exists
       const existingUser = await User.getById(id);
       if (!existingUser) {
         return res.status(404).json({
@@ -210,7 +217,6 @@ class UserController {
         });
       }
 
-      // Prevent deleting yourself
       if (parseInt(id) === req.userId) {
         return res.status(400).json({
           success: false,
@@ -218,7 +224,6 @@ class UserController {
         });
       }
 
-      // Delete user
       const deleted = await User.delete(id);
 
       if (!deleted) {
@@ -249,7 +254,6 @@ class UserController {
     try {
       const { id } = req.params;
 
-      // Check if user exists
       const existingUser = await User.getById(id);
       if (!existingUser) {
         return res.status(404).json({
@@ -258,7 +262,6 @@ class UserController {
         });
       }
 
-      // Prevent deactivating yourself
       if (parseInt(id) === req.userId) {
         return res.status(400).json({
           success: false,
@@ -266,10 +269,8 @@ class UserController {
         });
       }
 
-      // Toggle status
       await User.toggleStatus(id);
 
-      // Get updated user
       const user = await User.getById(id);
 
       res.status(200).json({

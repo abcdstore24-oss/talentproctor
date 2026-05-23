@@ -125,7 +125,7 @@ const WebcamCapture = ({
       cancelled = true;
       stopEverything();
     };
-  }, [enabled]); // re-run only when enabled changes
+  }, [enabled, captureInterval]); // re-run only when enabled changes
 
   // Invisible elements — rendering nothing visible
   return (

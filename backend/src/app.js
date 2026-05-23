@@ -1,25 +1,28 @@
 /**
  * Express Application Configuration
- * Phase 4B - Added question routes
+ *
+ * FIX B-08: candidateRoutes.js is the sole owner of /api/tests/:testId/candidates.
+ *           testRoutes.js no longer has duplicate candidate routes.
+ *           Section routes keep the original working mount point (/api/tests).
+ *
+ * FIX B-21: morgan access logging enabled in all environments.
+ *           Development → coloured stdout. Production → file at logs/access.log.
  */
 
-const express = require('express');
-const cors = require('cors');
-const helmet = require('helmet');
-const morgan = require('morgan');
-const path = require('path');
+const express   = require('express');
+const cors      = require('cors');
+const helmet    = require('helmet');
+const morgan    = require('morgan');
+const path      = require('path');
+const fs        = require('fs');
 const rateLimit = require('express-rate-limit');
 
 const app = express();
 
-// =====================================================
-// MIDDLEWARE CONFIGURATION
-// =====================================================
-
-// Security Headers
+// ── Security Headers ──────────────────────────────────────────────────────
 app.use(helmet());
 
-// CORS Configuration
+// ── CORS ──────────────────────────────────────────────────────────────────
 app.use(
   cors({
     origin: process.env.FRONTEND_URL || 'http://localhost:5173',
@@ -29,148 +32,133 @@ app.use(
   })
 );
 
-
-// =====================================================
-// RATE LIMITING
-// =====================================================
-
-// Global limiter — applied to all routes
-// Uses values from .env (RATE_LIMIT_WINDOW_MS=900000, RATE_LIMIT_MAX_REQUESTS=100)
+// ── Rate Limiting ─────────────────────────────────────────────────────────
 const globalLimiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
-  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 100,
-  standardHeaders: true,  // Return rate limit info in RateLimit-* headers
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many requests. Please try again later.',
-  },
+  max:      parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 100,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  message: { success: false, message: 'Too many requests. Please try again later.' },
 });
 
-// Strict limiter — only for login and register
-// 10 attempts per 15 minutes per IP
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max:      10,
   standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many login attempts. Please try again after 15 minutes.',
-  },
+  legacyHeaders:   false,
+  message: { success: false, message: 'Too many login attempts. Please try again after 15 minutes.' },
 });
 
-// Monitoring limiter — proctoring events / snapshots
-// 60 events per minute per IP is generous for legitimate use,
-// but blocks a candidate trying to flood the logs table
 const monitoringLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 60,
+  max:      60,
   standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many monitoring events. Please slow down.',
-  },
+  legacyHeaders:   false,
+  message: { success: false, message: 'Too many monitoring events. Please slow down.' },
 });
 
 app.use(globalLimiter);
 
-
-// Body Parsers
+// ── Body Parsers ──────────────────────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// HTTP Request Logger (only in development)
-if (process.env.NODE_ENV === 'development') {
+// ── HTTP Access Logging (FIX B-21) ───────────────────────────────────────
+if (process.env.NODE_ENV === 'production') {
+  const logDir = path.join(__dirname, '../logs');
+  if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+  const accessLogStream = fs.createWriteStream(
+    path.join(logDir, 'access.log'),
+    { flags: 'a' }
+  );
+  app.use(morgan('combined', { stream: accessLogStream }));
+} else {
   app.use(morgan('dev'));
 }
 
-// Serve static files for snapshots
+// ── Static Files ──────────────────────────────────────────────────────────
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// =====================================================
-// ROUTES
-// =====================================================
+// ── Routes ────────────────────────────────────────────────────────────────
 
-// Health Check Route
+// Health check
 app.get('/api/health', (req, res) => {
   res.status(200).json({
-    success: true,
-    message: 'TalentProctor API is running',
-    timestamp: new Date().toISOString(),
+    success:     true,
+    message:     'TalentProctor API is running',
+    timestamp:   new Date().toISOString(),
     environment: process.env.NODE_ENV,
-    version: '1.0.0',
+    version:     '1.0.0',
   });
 });
 
-// Authentication Routes
-// authLimiter applied specifically to login and register only
-app.use('/api/auth/login', authLimiter);
+// Auth
+app.use('/api/auth/login',    authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth', require('./routes/authRoutes'));
-app.use('/api/org',  require('./routes/orgRoutes'));
 
-// User Management Routes (Admin only)
+// Organization
+app.use('/api/org', require('./routes/orgRoutes'));
+
+// Users (Admin only)
 app.use('/api/users', require('./routes/userRoutes'));
 
-// Test Management Routes (Admin, Recruiter)
+// Tests (Admin, Recruiter)
+// testRoutes.js owns: CRUD + GET /:testId/questions
+// candidateRoutes.js owns: /:testId/candidates (NOT duplicated in testRoutes)
 app.use('/api/tests', require('./routes/testRoutes'));
 
-// Question Management Routes (Admin, Recruiter)
+// Questions (Admin, Recruiter)
+// Owns: /api/questions/:id, /api/questions/mcq, /api/questions/coding
 app.use('/api/questions', require('./routes/questionRoutes'));
 
-// Section Routes (nested under tests + standalone)
+// Sections
+// nested mounts at /api/tests — its own /:testId segment produces:
+//   GET  /api/tests/:testId/sections
+//   POST /api/tests/:testId/sections
+// standalone mounts at /api/sections — produces:
+//   PUT    /api/sections/:sectionId
+//   DELETE /api/sections/:sectionId
 const sectionRoutes = require('./routes/sectionRoutes');
-app.use('/api/tests', sectionRoutes.nested);
+app.use('/api/tests',    sectionRoutes.nested);
 app.use('/api/sections', sectionRoutes.standalone);
 
-// Candidate Routes
+// Candidates (FIX B-08: sole owner of /api/tests/:testId/candidates)
 app.use('/api', require('./routes/candidateRoutes'));
 
-// Exam Routes
+// Exam
 app.use('/api/exam', require('./routes/examRoutes'));
 
-// Monitoring Routes
+// Monitoring
 app.use('/api/monitoring', monitoringLimiter, require('./routes/monitoringRoutes'));
 
-// Report Routes
+// Reports
 app.use('/api/reports', require('./routes/reportsRoutes'));
 
-// Code Execution Routes
+// Code Execution
 app.use('/api/execution', require('./routes/executionRoutes'));
 
-// =====================================================
-// ERROR HANDLING
-// =====================================================
-
-// 404 Handler - Route Not Found
-app.use((req, res, next) => {
+// ── 404 Handler ───────────────────────────────────────────────────────────
+app.use((req, res) => {
   res.status(404).json({
     success: false,
     message: 'Route not found',
-    path: req.originalUrl,
+    path:    req.originalUrl,
   });
 });
 
-// Global Error Handler
+// ── Global Error Handler ──────────────────────────────────────────────────
 app.use((err, req, res, next) => {
   console.error('❌ Error:', err);
-
-  // Default error status
   const statusCode = err.statusCode || 500;
-
-  // Development vs Production error response
-  const errorResponse = {
+  res.status(statusCode).json({
     success: false,
     message: err.message || 'Internal Server Error',
     ...(process.env.NODE_ENV === 'development' && {
       stack: err.stack,
       error: err,
     }),
-  };
-
-  res.status(statusCode).json(errorResponse);
+  });
 });
 
 module.exports = app;

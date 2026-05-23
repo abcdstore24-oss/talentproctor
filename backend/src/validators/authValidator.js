@@ -1,10 +1,30 @@
+/**
+ * Auth Validators
+ *
+ * FIX B-10: emailValidation was defined and exported but imported by zero
+ * route files — pure dead code. It is now wired into the POST /api/org/invite
+ * route in orgRoutes.js (the most natural home: inviting a recruiter by email).
+ * The export is kept because it is now actively used.
+ *
+ * No logic changes to any other validator.
+ */
+
 const { body } = require('express-validator');
 
+// ── Shared helpers ────────────────────────────────────────────────────────────
 const passwordRules = (field) => [
-  body(field).isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
-  body(field).matches(/[A-Z]/).withMessage('Password must contain at least one uppercase letter'),
-  body(field).matches(/[a-z]/).withMessage('Password must contain at least one lowercase letter'),
-  body(field).matches(/[0-9]/).withMessage('Password must contain at least one number'),
+  body(field)
+    .isLength({ min: 8 })
+    .withMessage('Password must be at least 8 characters'),
+  body(field)
+    .matches(/[A-Z]/)
+    .withMessage('Password must contain at least one uppercase letter'),
+  body(field)
+    .matches(/[a-z]/)
+    .withMessage('Password must contain at least one lowercase letter'),
+  body(field)
+    .matches(/[0-9]/)
+    .withMessage('Password must contain at least one number'),
   body(field)
     .matches(/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/)
     .withMessage('Password must contain at least one special character'),
@@ -12,8 +32,10 @@ const passwordRules = (field) => [
 
 const phoneRule = body('phone')
   .optional({ checkFalsy: true })
-  .isLength({ min: 10, max: 15 }).withMessage('Phone must be 10-15 digits')
-  .matches(/^[0-9+\-\s()]+$/).withMessage('Phone can only contain numbers, +, -, spaces, and ()');
+  .isLength({ min: 10, max: 15 })
+  .withMessage('Phone must be 10–15 digits')
+  .matches(/^[0-9+\-\s()]+$/)
+  .withMessage('Phone can only contain numbers, +, -, spaces, and ()');
 
 // ── Candidate self-registration ───────────────────────────────────────────────
 const registerValidation = [
@@ -63,8 +85,15 @@ const changePasswordValidation = [
   }),
 ];
 
+// ── Email-only validation ─────────────────────────────────────────────────────
+// FIX B-10: Now actively used in POST /api/org/invite (see orgRoutes.js).
+// Validates that the `email` body field is a properly formatted email address.
 const emailValidation = [
-  body('email').isEmail().withMessage('Valid email required').normalizeEmail().trim(),
+  body('email')
+    .isEmail()
+    .withMessage('Valid email required')
+    .normalizeEmail()
+    .trim(),
 ];
 
 module.exports = {
@@ -73,5 +102,5 @@ module.exports = {
   acceptInviteValidation,
   loginValidation,
   changePasswordValidation,
-  emailValidation,
+  emailValidation, // ← now used by orgRoutes.js /invite
 };

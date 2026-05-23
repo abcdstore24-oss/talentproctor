@@ -33,8 +33,8 @@ const createUserValidation = [
     .trim(),
   
   body('role')
-    .isIn(['admin', 'recruiter', 'candidate'])
-    .withMessage('Role must be either admin, recruiter, or candidate'),
+    .isIn(['admin', 'org_owner', 'recruiter', 'candidate'])
+    .withMessage('Role must be admin, org_owner, recruiter, or candidate'),
   
   body('phone')
     .optional({ checkFalsy: true })

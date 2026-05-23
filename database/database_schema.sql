@@ -252,7 +252,10 @@ CREATE TABLE monitoring_logs (
     event_type ENUM(
         'tab_switch','window_blur','copy_attempt','paste_attempt',
         'right_click','fullscreen_exit','webcam_snapshot',
-        'location_check','suspicious_activity'
+        'location_check','suspicious_activity',
+        'face_not_detected','multiple_faces_detected',
+        'phone_detected','gaze_deviation',
+        'cam1_distance_violation','cam2_distance_violation'
     ) NOT NULL,
 
     event_description TEXT,

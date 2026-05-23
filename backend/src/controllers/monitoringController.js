@@ -247,7 +247,15 @@ class MonitoringController {
           message: 'Assignment not found',
         });
       }
-
+      if (req.userRole === 'recruiter') {
+        const test = await Test.getById(assignment.test_id);
+        if (!test || test.recruiter_id !== req.userId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access denied. You do not own this test.',
+          });
+        }
+      }
       await TestCandidate.updateProctoringData(
         assignment.test_id,
         assignment.candidate_id,
@@ -285,6 +293,21 @@ class MonitoringController {
     try {
       const { assignmentId } = req.params;
 
+      // ADD: ownership check identical to getAssignmentLogs
+      const assignment = await TestCandidate.getById(assignmentId);
+      if (!assignment) {
+        return res.status(404).json({ success: false, message: 'Assignment not found' });
+      }
+
+      if (req.userRole === 'recruiter') {
+        const test = await Test.getById(assignment.test_id);
+        if (!test || test.recruiter_id !== req.userId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access denied. You do not own this test.',
+          });
+        }
+      }
       const snapshots = await MonitoringLog.getSnapshots(assignmentId);
 
       res.status(200).json({

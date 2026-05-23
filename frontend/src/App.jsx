@@ -1,6 +1,16 @@
 /**
  * App.jsx — TalentProctor
- * Updated with ThemeProvider + Home page + full route map
+ *
+ * FIX B-04: Added 'org_owner' to allowedRoles for every recruiter-facing
+ * route. The backend roleMiddleware already permits org_owner everywhere
+ * recruiter is allowed (recruiterOnly and adminOrRecruiter both include it),
+ * but the frontend ProtectedRoute was blocking them with Access Denied.
+ *
+ * Changed routes:
+ *   /recruiter/dashboard              ['recruiter']              → ['recruiter','org_owner']
+ *   /recruiter/tests/:testId/questions ['recruiter']             → ['recruiter','org_owner']
+ *   /recruiter/reports/:testId         ['recruiter','admin']     → ['recruiter','org_owner','admin']
+ *   /recruiter/reports/candidate/:id   ['recruiter','admin']     → ['recruiter','org_owner','admin']
  */
 
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
@@ -37,6 +47,10 @@ import CandidateReport from './pages/recruiter/CandidateReport';
 // Auth misc
 import InviteAccept from './pages/auth/InviteAccept';
 
+// Shared role constants — avoids magic-string duplication across routes
+const RECRUITER_ROLES = ['recruiter', 'org_owner'];
+const RECRUITER_ADMIN_ROLES = ['recruiter', 'org_owner', 'admin'];
+
 function App() {
   return (
     <ThemeProvider>
@@ -45,12 +59,12 @@ function App() {
           <BrowserRouter>
             <Routes>
               {/* ── Public ── */}
-              <Route path="/"             element={<Home />} />
-              <Route path="/login"        element={<Login />} />
-              <Route path="/register"     element={<Register />} />
+              <Route path="/"              element={<Home />} />
+              <Route path="/login"         element={<Login />} />
+              <Route path="/register"      element={<Register />} />
               <Route path="/invite/accept" element={<InviteAccept />} />
 
-              {/* Mobile Camera — public, opened via QR on phone */}
+              {/* Mobile Camera — public, token-validated inside the page component */}
               <Route path="/mobile-camera" element={<MobileCameraPage />} />
 
               {/* ── Admin ── */}
@@ -73,11 +87,11 @@ function App() {
                 }
               />
 
-              {/* ── Recruiter ── */}
+              {/* ── Recruiter (+ org_owner who has all recruiter capabilities) ── */}
               <Route
                 path="/recruiter/dashboard"
                 element={
-                  <ProtectedRoute allowedRoles={['recruiter']}>
+                  <ProtectedRoute allowedRoles={RECRUITER_ROLES}>
                     <RecruiterDashboard />
                   </ProtectedRoute>
                 }
@@ -85,7 +99,7 @@ function App() {
               <Route
                 path="/recruiter/tests/:testId/questions"
                 element={
-                  <ProtectedRoute allowedRoles={['recruiter']}>
+                  <ProtectedRoute allowedRoles={RECRUITER_ROLES}>
                     <TestQuestions />
                   </ProtectedRoute>
                 }
@@ -93,7 +107,7 @@ function App() {
               <Route
                 path="/recruiter/reports/:testId"
                 element={
-                  <ProtectedRoute allowedRoles={['recruiter', 'admin']}>
+                  <ProtectedRoute allowedRoles={RECRUITER_ADMIN_ROLES}>
                     <ReportsPage />
                   </ProtectedRoute>
                 }
@@ -101,7 +115,7 @@ function App() {
               <Route
                 path="/recruiter/reports/candidate/:assignmentId"
                 element={
-                  <ProtectedRoute allowedRoles={['recruiter', 'admin']}>
+                  <ProtectedRoute allowedRoles={RECRUITER_ADMIN_ROLES}>
                     <CandidateReport />
                   </ProtectedRoute>
                 }

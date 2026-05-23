@@ -17,8 +17,8 @@ if (missingEnv.length > 0) {
 
 const http = require('http');
 const app = require('./src/app');
-const { testDatabaseConnection } = require('./src/config/database');
-const initializeSocket = require('./src/socketConfig');  // ← ADD
+const { testDatabaseConnection, pool } = require('./src/config/database');
+const initializeSocket = require('./src/config/socketConfig'); 
 const { checkDockerAvailable } = require('./src/services/codeExecutor');
 
 const PORT = process.env.PORT || 5000;
@@ -67,7 +67,10 @@ testDatabaseConnection()
       console.log('⚠️  SIGTERM signal received: closing HTTP server');
       server.close(() => {
         console.log('✅ HTTP server closed');
-        process.exit(0);
+        pool.end(() => {
+          console.log('✅ DB pool closed');
+          process.exit(0);
+        });
       });
     });
 
@@ -75,7 +78,10 @@ testDatabaseConnection()
       console.log('\n⚠️  SIGINT signal received: closing HTTP server');
       server.close(() => {
         console.log('✅ HTTP server closed');
-        process.exit(0);
+        pool.end(() => {
+          console.log('✅ DB pool closed');
+          process.exit(0);
+        });
       });
     });
   })

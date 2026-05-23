@@ -23,7 +23,7 @@ class SectionController {
       }
 
       const sections = await Section.getByTest(testId);
-      res.status(200).json({ success: true, sections });
+      res.status(200).json({ success: true, data: { sections } });
     } catch (err) {
       console.error('getSections error:', err.message);
       res.status(500).json({ success: false, message: 'Failed to fetch sections' });

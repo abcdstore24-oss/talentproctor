@@ -1,3 +1,15 @@
+/**
+ * User Model
+ *
+ * FIX B-02: Removed User.findById().
+ * It was a bare SELECT * that returned a partial row (no org JOIN, no is_active
+ * accessible to callers). authService.changePassword() was calling it, meaning a
+ * deactivated user could still change their password.
+ *
+ * All callers now use User.getById() which does the proper LEFT JOIN with
+ * organizations and returns the full, consistent user shape used everywhere else.
+ */
+
 const { query } = require('../config/database');
 
 class User {
@@ -18,16 +30,13 @@ class User {
   }
 
   static async findByEmail(email) {
+    // Intentionally returns password_hash — needed only by login flow.
     const rows = await query('SELECT * FROM users WHERE email = ?', [email]);
     return rows[0] || null;
   }
 
-  static async findById(userId) {
-    const rows = await query('SELECT * FROM users WHERE user_id = ?', [userId]);
-    return rows[0] || null;
-  }
-
-  // Used by authMiddleware on every request — includes org_id and org_name
+  // FIX B-02: ONLY canonical lookup — includes org JOIN + is_active field.
+  // Used by authMiddleware, authService, and every controller.
   static async getById(userId) {
     const sql = `
       SELECT u.user_id, u.email, u.full_name, u.role, u.phone, u.org_id,
@@ -137,7 +146,7 @@ class User {
     );
   }
 
-  // All recruiters — used by admin. Org-scoped version is in OrgController.
+  // All recruiters — used by admin. Org-scoped version is getRecruitersByOrg().
   static async getRecruiters() {
     const sql = `
       SELECT u.user_id, u.email, u.full_name, u.phone, u.org_id,
@@ -151,7 +160,7 @@ class User {
     return await query(sql);
   }
 
-  // Recruiters scoped to one org — used by org owner's team page
+  // Recruiters scoped to one org — used by org owner's team page.
   static async getRecruitersByOrg(orgId) {
     const sql = `
       SELECT user_id, email, full_name, phone, is_active, created_at

@@ -1,3 +1,16 @@
+/**
+ * Invitation Model
+ *
+ * FIX B-17: Added findPendingByEmailAndOrg() and expireById() so authService
+ * can explicitly expire a prior pending invite before creating a new one,
+ * guaranteeing only one valid token per email+org at any time.
+ *
+ * Note: Invitation.create() already had an UPDATE-to-expire clause inline,
+ * but authService was not using it correctly (it called create() directly
+ * without a prior lookup). The new helper methods make the intent explicit
+ * and testable.
+ */
+
 const { query } = require('../config/database');
 const crypto = require('crypto');
 
@@ -7,13 +20,6 @@ class Invitation {
   }
 
   static async create({ email, org_id, invited_by, role = 'recruiter' }) {
-    // Expire any existing pending invite for this email+org
-    await query(
-      `UPDATE invitations SET status = 'expired'
-       WHERE email = ? AND org_id = ? AND status = 'pending'`,
-      [email, org_id]
-    );
-
     const token = this.generateToken();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
@@ -44,11 +50,30 @@ class Invitation {
     );
   }
 
-  // Expire all invitations whose expiry has passed
+  // Expire all invitations whose expiry timestamp has passed
   static async expireOld() {
     await query(
       `UPDATE invitations SET status = 'expired'
        WHERE status = 'pending' AND expires_at < NOW()`
+    );
+  }
+
+  // FIX B-17: Find any live pending invite for this email in this org
+  static async findPendingByEmailAndOrg(email, orgId) {
+    const rows = await query(
+      `SELECT * FROM invitations
+       WHERE email = ? AND org_id = ? AND status = 'pending'
+       LIMIT 1`,
+      [email, orgId]
+    );
+    return rows[0] || null;
+  }
+
+  // FIX B-17: Explicitly expire a single invitation by its primary key
+  static async expireById(invitationId) {
+    await query(
+      `UPDATE invitations SET status = 'expired' WHERE invitation_id = ?`,
+      [invitationId]
     );
   }
 

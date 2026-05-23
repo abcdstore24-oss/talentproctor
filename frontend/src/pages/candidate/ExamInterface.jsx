@@ -7,7 +7,6 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import * as examApi from '../../api/examApi';
-// Button and Alert unused
 import CodeEditor from '../../components/exam/CodeEditor';
 import { useSocket } from '../../context/SocketContext';
 import * as monitoringApi from '../../api/monitoringApi';
@@ -57,6 +56,8 @@ const ExamInterface = () => {
   const webcamStopRef = useRef(null);
   const webcamPreviewStopRef = useRef(null);
 
+  const [isDesktop, setIsDesktop] = useState(() => window.innerWidth > 900);
+
   useEffect(() => {
     loadExamData();
     return () => {
@@ -64,6 +65,12 @@ const ExamInterface = () => {
       clearTimeout(autoSaveTimeoutRef.current);
     };
   }, [testId]);
+
+  useEffect(() => {
+    const handleResize = () => setIsDesktop(window.innerWidth > 900);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const loadExamData = async () => {
     try {
@@ -149,16 +156,22 @@ const ExamInterface = () => {
         severity,
       });
 
-      let updatedStats;
       setProctoringStats(prev => {
         const newStats = { ...prev };
         if (eventType === 'tab_switch') newStats.tabSwitches += 1;
         else if (eventType === 'window_blur') newStats.windowBlurs += 1;
         else if (eventType === 'copy_attempt' || eventType === 'paste_attempt') newStats.copyPaste += 1;
         newStats.totalViolations = newStats.tabSwitches + newStats.windowBlurs + newStats.copyPaste;
-        updatedStats = newStats;
         return newStats;
       });
+
+      // Read current value directly from ref for immediate logic
+      const updatedStats = {
+        tabSwitches:     proctoringStats.tabSwitches     + (eventType === 'tab_switch'    ? 1 : 0),
+        windowBlurs:     proctoringStats.windowBlurs     + (eventType === 'window_blur'   ? 1 : 0),
+        copyPaste:       proctoringStats.copyPaste        + (['copy_attempt','paste_attempt'].includes(eventType) ? 1 : 0),
+      };
+      updatedStats.totalViolations = updatedStats.tabSwitches + updatedStats.windowBlurs + updatedStats.copyPaste;
 
       const maxTabSwitches = test?.max_tab_switches || 3;
 
@@ -1086,7 +1099,7 @@ const ExamInterface = () => {
         </div>
 
         {/* ── Right: Navigator Panel ── */}
-        {(typeof window === 'undefined' || window.innerWidth > 900 || showMobileNav) && (
+        {(isDesktop || showMobileNav) && (
         <div style={{
           overflowY:'auto',
           borderLeft:'1px solid var(--border-1)',
